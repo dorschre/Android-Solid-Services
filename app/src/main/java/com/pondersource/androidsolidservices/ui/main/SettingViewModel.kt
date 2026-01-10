@@ -23,7 +23,7 @@ class SettingViewModel @Inject constructor(
         private const val AUTH_END_REDIRECT_URL = "com.pondersource.androidsolidservices:/oauth2logout"
     }
 
-    private lateinit var account: Account
+    private var account: Account? = null
     val logoutLoading = mutableStateOf(false)
     val logoutResult = mutableStateOf(false)
 
@@ -34,7 +34,9 @@ class SettingViewModel @Inject constructor(
     fun logout() {
         logoutLoading.value = true
         authenticator.resetProfile()
-        val deleteRes = accountManager.removeAccountExplicitly(account)
+        account?.let {
+            val deleteRes = accountManager.removeAccountExplicitly(it)
+        }
         logoutLoading.value = false
         logoutResult.value = true
     }
@@ -48,20 +50,28 @@ class SettingViewModel @Inject constructor(
     }
 
     private fun handleAccountManagement() {
+        val profile = authenticator.getProfile()
+        val userInfo = profile.userInfo
+        
+        if (userInfo == null) {
+            return // User is not logged in yet
+        }
+        
         account = Account(
-            authenticator.getProfile().userInfo!!.webId,
+            userInfo.webId,
             aSSAccountName
         )
 
+        val currentAccount = account ?: return
         var hasAddedBefore = false
         accountManager.accounts.forEach { acc ->
-            if (acc.type == account.type && acc.name == account.name) {
+            if (acc.type == currentAccount.type && acc.name == currentAccount.name) {
                 hasAddedBefore = true
             }
         }
 
         if (!hasAddedBefore) {
-            accountManager.addAccountExplicitly(account, "password", null)
+            accountManager.addAccountExplicitly(currentAccount, "password", null)
         }
 
     }

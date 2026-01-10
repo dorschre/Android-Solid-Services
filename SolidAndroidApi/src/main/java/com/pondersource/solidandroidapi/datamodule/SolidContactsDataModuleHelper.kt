@@ -1,7 +1,7 @@
 package com.pondersource.solidandroidapi.datamodule
 
 import android.content.Context
-import com.apicatalog.jsonld.http.media.MediaType
+import com.pondersource.shared.RdfMediaType
 import com.pondersource.shared.data.webid.PrivateTypeIndex
 import com.pondersource.shared.data.webid.PublicTypeIndex
 import com.pondersource.shared.data.webid.WebId
@@ -64,21 +64,21 @@ class SolidContactsDataModuleHelper {
 
         val nemEmailIndex = NameEmailIndexRDF(
             identifier = URI.create(nameEmailIndex),
-            mediaType = MediaType.JSON_LD,
+            mediaType = RdfMediaType.JSON_LD,
             dataset = null,
             headers = null
         )
 
         val groupsIndexRDF = GroupsIndexRDF(
             identifier = URI.create(groupIndex),
-            mediaType = MediaType.JSON_LD,
+            mediaType = RdfMediaType.JSON_LD,
             dataset = null,
             headers = null
         )
 
         val addressBook = AddressBookRDF(
             identifier = URI.create(uri),
-            mediaType = MediaType.JSON_LD,
+            mediaType = RdfMediaType.JSON_LD,
             dataset = null,
             headers = null
         ).apply {
@@ -160,7 +160,7 @@ class SolidContactsDataModuleHelper {
     private suspend fun createSingleContact(contactUri: URI, newContact: NewContact): ContactRDF {
         val newContactRDF = ContactRDF(
             identifier = contactUri,
-            mediaType = MediaType.JSON_LD,
+            mediaType = RdfMediaType.JSON_LD,
             dataset = null,
             headers = null
         ).apply {
@@ -233,7 +233,7 @@ class SolidContactsDataModuleHelper {
     ): GroupRDF {
         val groupRdf = GroupRDF(
             identifier = groupUri,
-            mediaType = MediaType.JSON_LD,
+            mediaType = RdfMediaType.JSON_LD,
             dataset = null,
             headers = null
         ).apply {
@@ -344,7 +344,7 @@ class SolidContactsDataModuleHelper {
                 solidResourceManager.create(
                     PrivateTypeIndex(
                         URI.create(privateTypeIndexUri),
-                        MediaType.JSON_LD,
+                        RdfMediaType.JSON_LD,
                         null,
                         null
                     )
@@ -374,7 +374,7 @@ class SolidContactsDataModuleHelper {
                 solidResourceManager.create(
                     PublicTypeIndex(
                         URI.create(publicTypeIndexUri),
-                        MediaType.JSON_LD,
+                        RdfMediaType.JSON_LD,
                         null,
                         null
                     )

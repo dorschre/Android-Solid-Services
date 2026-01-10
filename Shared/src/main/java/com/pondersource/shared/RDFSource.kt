@@ -2,11 +2,7 @@ package com.pondersource.shared
 
 import android.os.Parcel
 import android.os.Parcelable
-import com.apicatalog.jsonld.JsonLd
-import com.apicatalog.jsonld.JsonLdOptions
-import com.apicatalog.jsonld.document.JsonDocument
-import com.apicatalog.jsonld.document.RdfDocument
-import com.apicatalog.jsonld.http.media.MediaType
+import com.apicatalog.jsonld.http.media.MediaType as ApicatalogMediaType
 import com.apicatalog.rdf.RdfDataset
 import com.apicatalog.rdf.RdfResource
 import com.apicatalog.rdf.RdfTriple
@@ -15,14 +11,8 @@ import com.apicatalog.rdf.impl.DefaultRdfProvider
 import com.apicatalog.rdf.spi.RdfProvider
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
-import com.inrupt.client.vocabulary.RDF
 import com.pondersource.shared.resource.Resource
-import com.pondersource.shared.vocab.DC
-import com.pondersource.shared.vocab.ExtendedXsdConstants
-import com.pondersource.shared.vocab.LDP
-import com.pondersource.shared.vocab.OWL
-import com.pondersource.shared.vocab.RDFS
-import jakarta.json.spi.JsonProvider
+import com.pondersource.shared.util.RdfSerializer
 import okhttp3.Headers
 import okio.IOException
 import java.io.InputStream
@@ -35,22 +25,10 @@ open class RDFSource : Resource {
 
     private val identifier: URI
     private val headers: Headers
-    private val mediaType: MediaType
+    private val mediaType: RdfMediaType
     protected var dataset: RdfDataset
     
     private val itselfSubject : String
-
-    protected val contextDocument = JsonDocument.of(
-        MediaType.JSON,
-        JsonProvider.provider().createObjectBuilder().apply {
-            add("rdf", RDF.getNamespace().toString())
-            add("owl", OWL.namespace)
-            add("xsd", ExtendedXsdConstants.namespace)
-            add("ldp", LDP.namespace.toString())
-            add("rfds", RDFS.namespace)
-            add("dc", DC.elementNameSpace)
-        }.build()
-    )
 
     companion object {
         @JvmField
@@ -69,10 +47,36 @@ open class RDFSource : Resource {
     private constructor(inParcel: Parcel) {
         this.identifier = URI.create(inParcel.readString())
         this.headers = Gson().fromJson<Headers>(inParcel.readString(), object : TypeToken<Headers>() {}.type)
-        this.mediaType = Gson().fromJson<MediaType>(inParcel.readString(), object : TypeToken<MediaType>() {}.type)
-        this.dataset = JsonLd.toRdf(JsonDocument.of(inParcel.readString()!!.byteInputStream())).options(JsonLdOptions().apply {
-            isRdfStar = true
-        }).get()
+        // Try to read as RdfMediaType first, fallback to old MediaType for backward compatibility
+        val mediaTypeString = inParcel.readString() ?: ""
+        this.mediaType = if (mediaTypeString.isNotEmpty()) {
+            try {
+                // First try: treat as plain content type string
+                RdfMediaType.of(mediaTypeString)
+            } catch (e: Exception) {
+                try {
+                    // Second try: treat as JSON-wrapped string (from toJson())
+                    RdfMediaType.fromJson(mediaTypeString)
+                } catch (e2: Exception) {
+                    try {
+                        // Third try: treat as old MediaType JSON object
+                        val oldMediaType = Gson().fromJson<ApicatalogMediaType>(mediaTypeString, object : TypeToken<ApicatalogMediaType>() {}.type)
+                        RdfMediaType.of(oldMediaType.toString())
+                    } catch (e3: Exception) {
+                        RdfMediaType.JSON_LD // Default fallback
+                    }
+                }
+            }
+        } else {
+            RdfMediaType.JSON_LD // Default fallback
+        }
+        val datasetJson = inParcel.readString() ?: ""
+        // Deserialize using the detected format
+        this.dataset = if (datasetJson.isNotEmpty()) {
+            RdfSerializer.deserializeFromString(datasetJson, this.mediaType.contentType)
+        } else {
+            DefaultRdfProvider().createDataset()
+        }
         this.itselfSubject = inParcel.readString()!!
     }
 
@@ -87,17 +91,17 @@ open class RDFSource : Resource {
         identifier: URI,
         dataset: RdfDataset?,
         headers: Headers?
-    ): this(identifier, MediaType.JSON_LD, dataset, headers)
+    ): this(identifier, RdfMediaType.JSON_LD, dataset, headers)
 
     constructor(
         identifier: URI,
-        mediaType: MediaType,
+        mediaType: RdfMediaType,
         dataset: RdfDataset?,
     ): this(identifier, mediaType, dataset, null)
 
     constructor(
         identifier: URI,
-        mediaType: MediaType,
+        mediaType: RdfMediaType,
         dataset: RdfDataset?,
         headers: Headers?
     ) {
@@ -108,6 +112,14 @@ open class RDFSource : Resource {
         
         this.itselfSubject = "$identifier#it"
     }
+    
+    // Compatibility constructor for old MediaType (from apicatalog)
+    constructor(
+        identifier: URI,
+        mediaType: ApicatalogMediaType,
+        dataset: RdfDataset?,
+        headers: Headers?
+    ) : this(identifier, RdfMediaType.of(mediaType.toString()), dataset, headers)
 
     fun createTriple(predicate: RdfResource, objectValue: String, objectType: String? = null): RdfTriple {
         return rdf.createTriple(
@@ -185,9 +197,9 @@ open class RDFSource : Resource {
     override fun getHeaders(): Headers = headers
 
     override fun getEntity(): InputStream {
-        val toBeCompactDoc = JsonDocument.of(JsonLd.fromRdf(RdfDocument.of(dataset)).get().toString().byteInputStream())
-        val compacted = JsonLd.compact(toBeCompactDoc, contextDocument).get()
-        return compacted.toString().byteInputStream()
+        // Use RdfSerializer to serialize in the format specified by mediaType
+        val format = mediaType.toFormat()
+        return RdfSerializer.serialize(dataset, format)
     }
 
     override fun close() {
@@ -205,8 +217,12 @@ open class RDFSource : Resource {
     override fun writeToParcel(dest: Parcel, flags: Int) {
         dest.writeString(identifier.toString())
         dest.writeString(Gson().toJson(headers))
-        dest.writeString(Gson().toJson(mediaType))
-        dest.writeString(JsonLd.fromRdf(RdfDocument.of(dataset)).get().toString())
+        // Store as plain content type string for simpler deserialization
+        dest.writeString(mediaType.contentType)
+        // Serialize dataset to string using the current format
+        val format = mediaType.toFormat()
+        val serialized = RdfSerializer.serialize(dataset, format).bufferedReader().use { it.readText() }
+        dest.writeString(serialized)
         dest.writeString(itselfSubject)
     }
 }

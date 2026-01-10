@@ -3,11 +3,10 @@ package com.pondersource.solidandroidapi
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import com.apicatalog.jsonld.JsonLd
-import com.apicatalog.jsonld.JsonLdOptions
-import com.apicatalog.jsonld.document.JsonDocument
-import com.apicatalog.jsonld.http.media.MediaType
+import com.apicatalog.jsonld.http.media.MediaType as ApicatalogMediaType
 import com.apicatalog.rdf.RdfDataset
+import com.pondersource.shared.RdfMediaType
+import com.pondersource.shared.util.RdfSerializer
 import com.inrupt.client.Request
 import com.inrupt.client.Response
 import com.inrupt.client.openid.OpenIdConfig
@@ -243,13 +242,18 @@ class AuthenticatorImplementation : Authenticator {
             .orElse(HTTPAcceptType.OCTET_STREAM)
         val string = response.body().toPlainString()
         if (RDFSource::class.java.isAssignableFrom(clazz)) {
-            val options = JsonLdOptions().apply {
-                isRdfStar = true
+            // Deserialize using RdfSerializer
+            val dataSet = RdfSerializer.deserialize(string.byteInputStream(), type)
+            val rdfMediaType = RdfMediaType.of(type)
+            // Try RdfMediaType constructor first, fallback to ApicatalogMediaType for compatibility
+            return try {
+                clazz.getConstructor(URI::class.java, RdfMediaType::class.java, RdfDataset::class.java)
+                    .newInstance(response.uri(), rdfMediaType, dataSet)
+            } catch (e: NoSuchMethodException) {
+                // Fallback to old MediaType constructor for backward compatibility
+                clazz.getConstructor(URI::class.java, ApicatalogMediaType::class.java, RdfDataset::class.java)
+                    .newInstance(response.uri(), ApicatalogMediaType.of(type), dataSet)
             }
-            return clazz
-                .getConstructor(URI::class.java, MediaType::class.java, RdfDataset::class.java)
-                .newInstance(response.uri(), MediaType.of(type), JsonLd.toRdf(
-                    JsonDocument.of(string.byteInputStream())).options(options).get())
         } else {
             return clazz
                 .getConstructor(URI::class.java, String::class.java, InputStream::class.java)

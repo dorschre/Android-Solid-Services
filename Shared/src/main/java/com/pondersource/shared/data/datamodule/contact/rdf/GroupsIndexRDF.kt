@@ -1,6 +1,7 @@
 package com.pondersource.shared.data.datamodule.contact.rdf
 
-import com.apicatalog.jsonld.http.media.MediaType
+import com.apicatalog.jsonld.http.media.MediaType as ApicatalogMediaType
+import com.pondersource.shared.RdfMediaType
 import com.apicatalog.rdf.RdfDataset
 import com.inrupt.client.vocabulary.RDF
 import com.pondersource.shared.RDFSource
@@ -18,10 +19,18 @@ class GroupsIndexRDF: RDFSource {
 
     constructor(
         identifier: URI,
-        mediaType: MediaType? = null,
+        mediaType: RdfMediaType? = null,
         dataset: RdfDataset? = null,
         headers: Headers? = null
-    ): super(identifier, mediaType ?: MediaType.JSON_LD, dataset, headers)
+    ): super(identifier, mediaType ?: RdfMediaType.JSON_LD, dataset, headers)
+    
+    // Compatibility constructor for old MediaType
+    constructor(
+        identifier: URI,
+        mediaType: ApicatalogMediaType?,
+        dataset: RdfDataset?,
+        headers: Headers?
+    ): this(identifier, mediaType?.let { RdfMediaType.of(it.toString()) }, dataset, headers)
 
     //Returns a list of groups with their identifiers and names
     fun getGroups(addressBookUri: String): List<Group> {

@@ -1,9 +1,9 @@
 package com.pondersource.shared.data.webid
 
-import com.apicatalog.jsonld.JsonLd
-import com.apicatalog.jsonld.document.JsonDocument
-import com.apicatalog.jsonld.http.media.MediaType
+import com.apicatalog.jsonld.http.media.MediaType as ApicatalogMediaType
 import com.apicatalog.rdf.RdfDataset
+import com.pondersource.shared.RdfMediaType
+import com.pondersource.shared.util.RdfSerializer
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.inrupt.client.vocabulary.PIM
@@ -36,10 +36,12 @@ class WebId: RDFSource {
 
         fun readFromString(objectString: String): WebId {
             val obj = JsonParser.parseString(objectString).asJsonObject
+            val contentType = obj.get(KEY_TYPE).asString
+            val dataset = RdfSerializer.deserializeFromString(obj.get(KEY_DATASET).asString, contentType)
             return WebId(
                 URI.create(obj.get(KEY_IDENTIFIER).asString),
-                MediaType.of(obj.get(KEY_TYPE).asString),
-                JsonLd.toRdf(JsonDocument.of(obj.get(KEY_DATASET).asString.byteInputStream())).get(),
+                RdfMediaType.of(contentType),
+                dataset,
             )
         }
     }
@@ -59,13 +61,21 @@ class WebId: RDFSource {
 
     constructor(
         identifier: URI,
-        mediaType: MediaType,
+        mediaType: RdfMediaType,
         dataset: RdfDataset,
     ): super(identifier, mediaType, dataset)
 
     constructor(
         identifier: URI,
-        mediaType: MediaType,
+        mediaType: RdfMediaType,
+        dataset: RdfDataset,
+        headers: Headers?
+    ): super(identifier, mediaType, dataset, headers)
+    
+    // Compatibility constructor for old MediaType
+    constructor(
+        identifier: URI,
+        mediaType: ApicatalogMediaType,
         dataset: RdfDataset,
         headers: Headers?
     ): super(identifier, mediaType, dataset, headers)

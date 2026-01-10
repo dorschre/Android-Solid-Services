@@ -1,7 +1,8 @@
 package com.pondersource.shared.resource
 
-import com.apicatalog.jsonld.http.media.MediaType
+import com.apicatalog.jsonld.http.media.MediaType as ApicatalogMediaType
 import com.apicatalog.rdf.RdfDataset
+import com.pondersource.shared.RdfMediaType
 import com.inrupt.client.vocabulary.RDF
 import com.pondersource.shared.vocab.DC
 import com.pondersource.shared.vocab.LDP
@@ -29,7 +30,7 @@ open class SolidContainer: SolidRDFSource {
 
     constructor(
         identifier: URI,
-        mediaType: MediaType,
+        mediaType: RdfMediaType,
         dataset: RdfDataset?
     ) : this(identifier, mediaType, dataset, null)
 
@@ -37,11 +38,11 @@ open class SolidContainer: SolidRDFSource {
         identifier: URI,
         dataset: RdfDataset?,
         headers: Headers?
-    ) : this(identifier, MediaType.JSON_LD, dataset, headers)
+    ) : this(identifier, RdfMediaType.JSON_LD, dataset, headers)
 
     constructor(
         identifier: URI,
-        mediaType: MediaType,
+        mediaType: RdfMediaType,
         dataset: RdfDataset?,
         headers: Headers?
     ) : super(identifier, mediaType, dataset, headers) {

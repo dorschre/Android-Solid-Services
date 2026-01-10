@@ -2,8 +2,11 @@ package com.pondersource.androidsolidservices.ui.main
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -16,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.navigation.NavController
 import com.pondersource.androidsolidservices.R
+import com.pondersource.androidsolidservices.ui.navigation.Diagnostics
 import com.pondersource.androidsolidservices.ui.navigation.Login
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,6 +65,16 @@ fun Setting(
                 Text(
                     text = stringResource(R.string.logout),
                 )
+            }
+            
+            Spacer(modifier = Modifier.height(16.dp))
+            
+            Button(
+                onClick = {
+                    navController.navigate(Diagnostics)
+                }
+            ) {
+                Text("Service Diagnostics")
             }
         }
     }

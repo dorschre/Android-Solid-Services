@@ -1,13 +1,11 @@
 package com.pondersource.solidandroidapi
 
 import android.content.Context
-import com.apicatalog.jsonld.JsonLd
-import com.apicatalog.jsonld.JsonLdOptions
-import com.apicatalog.jsonld.JsonLdVersion
-import com.apicatalog.jsonld.document.JsonDocument
-import com.apicatalog.jsonld.http.media.MediaType
-import com.apicatalog.jsonld.json.JsonProvider
+import android.util.Log
+import com.apicatalog.jsonld.http.media.MediaType as ApicatalogMediaType
 import com.apicatalog.rdf.RdfDataset
+import com.pondersource.shared.RdfMediaType
+import com.pondersource.shared.util.RdfSerializer
 import com.inrupt.client.Request
 import com.inrupt.client.Response
 import com.inrupt.client.openid.OpenIdSession
@@ -21,7 +19,6 @@ import com.pondersource.shared.resource.SolidContainer
 import com.pondersource.shared.util.isSuccessful
 import com.pondersource.shared.util.toPlainString
 import com.pondersource.shared.vocab.LDP
-import jakarta.json.JsonString
 import net.openid.appauth.TokenResponse
 import okhttp3.Headers
 import java.io.InputStream
@@ -30,6 +27,7 @@ import java.net.URI
 class SolidResourceManagerImplementation: SolidResourceManager {
 
     companion object {
+        private const val TAG = "SolidResourceManager"
         @Volatile
         private lateinit var INSTANCE: SolidResourceManager
 
@@ -82,21 +80,58 @@ class SolidResourceManagerImplementation: SolidResourceManager {
             val request = Request.newBuilder()
                 .uri(resource)
                 .header(HTTPHeaderName.ACCEPT, if (RDFSource::class.java.isAssignableFrom(clazz)) HTTPAcceptType.JSON_LD else HTTPAcceptType.ANY)
-                .header(HTTPHeaderName.AUTHORIZATION, "${tokenResponse?.tokenType} ${tokenResponse?.idToken}")
+                .header(HTTPHeaderName.AUTHORIZATION, "${tokenResponse?.tokenType} ${tokenResponse?.accessToken}")
                 .GET()
                 .build()
+
+            // Log request details
+            Log.d(TAG, "=== HTTP GET Request ===")
+            Log.d(TAG, "URI: ${request.uri()}")
+            Log.d(TAG, "Method: GET")
+            Log.d(TAG, "Headers:")
+            val acceptHeader = if (RDFSource::class.java.isAssignableFrom(clazz)) HTTPAcceptType.JSON_LD else HTTPAcceptType.ANY
+            Log.d(TAG, "  Accept: $acceptHeader")
+            try {
+                val authHeader = request.headers().firstValue(HTTPHeaderName.AUTHORIZATION).orElse("")
+                Log.d(TAG, "  Authorization: ${authHeader.take(50)}...")
+            } catch (e: Exception) {
+                Log.d(TAG, "  Authorization: ${tokenResponse?.tokenType} ${tokenResponse?.idToken?.take(20)}...")
+            }
 
             val response: Response<InputStream> = client.send(
                 request,
                 Response.BodyHandlers.ofInputStream()
             )
 
+            // Log response details
+            Log.d(TAG, "=== HTTP GET Response ===")
+            Log.d(TAG, "Status Code: ${response.statusCode()}")
+            Log.d(TAG, "Response Headers:")
+            try {
+                response.headers().firstValue(HTTPHeaderName.CONTENT_TYPE).ifPresent { 
+                    Log.d(TAG, "  Content-Type: $it")
+                }
+                response.headers().firstValue("WWW-Authenticate").ifPresent { 
+                    Log.d(TAG, "  WWW-Authenticate: $it")
+                }
+                response.headers().firstValue("Location").ifPresent { 
+                    Log.d(TAG, "  Location: $it")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not log all response headers: ${e.message}")
+            }
+            val responseBody = response.body().toPlainString()
+            if (!response.isSuccessful()) {
+                Log.e(TAG, "Response Body (error): $responseBody")
+            }
+
             return if (response.isSuccessful()) {
                 SolidNetworkResponse.Success(constructObject(response, clazz))
             } else {
-                SolidNetworkResponse.Error(response.statusCode(), response.body().toPlainString())
+                SolidNetworkResponse.Error(response.statusCode(), responseBody)
             }
         } catch (e: Exception) {
+            Log.e(TAG, "Exception in read()", e)
             return SolidNetworkResponse.Exception(e)
         }
     }
@@ -206,23 +241,75 @@ class SolidResourceManagerImplementation: SolidResourceManager {
                 .header(HTTPHeaderName.ACCEPT, resource.getContentType())
                 .header(
                     HTTPHeaderName.AUTHORIZATION,
-                    "${tokenResponse?.tokenType} ${tokenResponse?.idToken}"
+                    "${tokenResponse?.tokenType} ${tokenResponse?.accessToken}"
                 )
                 .PUT(Request.BodyPublishers.ofInputStream(resource.getEntity()))
                 .build()
+
+            // Log request details
+            Log.d(TAG, "=== HTTP PUT Request (rawCreate) ===")
+            Log.d(TAG, "URI: ${request.uri()}")
+            Log.d(TAG, "Method: PUT")
+            Log.d(TAG, "Resource Type: ${resource.javaClass.simpleName}")
+            Log.d(TAG, "Is Container: ${SolidContainer::class.java.isAssignableFrom(resource.javaClass)}")
+            Log.d(TAG, "Content-Type: ${resource.getContentType()}")
+            Log.d(TAG, "Headers:")
+            Log.d(TAG, "  Link: $type")
+            Log.d(TAG, "  Accept: ${resource.getContentType()}")
+            try {
+                val authHeader = request.headers().firstValue(HTTPHeaderName.AUTHORIZATION).orElse("")
+                Log.d(TAG, "  Authorization: ${authHeader.take(50)}...")
+            } catch (e: Exception) {
+                Log.d(TAG, "  Authorization: ${tokenResponse?.tokenType} ${tokenResponse?.idToken?.take(20)}...")
+            }
+            // Log body size if available
+            try {
+                val entityStream = resource.getEntity()
+                val availableBytes = entityStream.available()
+                Log.d(TAG, "Request Body Size: $availableBytes bytes")
+            } catch (e: Exception) {
+                Log.d(TAG, "Could not determine request body size: ${e.message}")
+            }
 
             val response: Response<InputStream> = client.send(
                 request,
                 Response.BodyHandlers.ofInputStream()
             )
+
+            // Log response details
+            Log.d(TAG, "=== HTTP PUT Response (rawCreate) ===")
+            Log.d(TAG, "Status Code: ${response.statusCode()}")
+            Log.d(TAG, "Is Successful: ${response.isSuccessful()}")
+            Log.d(TAG, "Response Headers:")
+            try {
+                response.headers().firstValue(HTTPHeaderName.CONTENT_TYPE).ifPresent { 
+                    Log.d(TAG, "  Content-Type: $it")
+                }
+                response.headers().firstValue("WWW-Authenticate").ifPresent { 
+                    Log.d(TAG, "  WWW-Authenticate: $it")
+                }
+                response.headers().firstValue("Location").ifPresent { 
+                    Log.d(TAG, "  Location: $it")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not log all response headers: ${e.message}")
+            }
+            val responseBody = response.body().toPlainString()
+            if (!response.isSuccessful()) {
+                Log.e(TAG, "Response Body (error): $responseBody")
+            } else {
+                Log.d(TAG, "Response Body (success): ${responseBody.take(200)}...")
+            }
+
             if (response.isSuccessful()) {
                 return SolidNetworkResponse.Success(resource)
             }
             return SolidNetworkResponse.Error(
                 response.statusCode(),
-                response.body().toPlainString()
+                responseBody
             )
         } catch (e: Exception) {
+            Log.e(TAG, "Exception in rawCreate()", e)
             return SolidNetworkResponse.Exception(e)
         }
     }
@@ -237,7 +324,7 @@ class SolidResourceManagerImplementation: SolidResourceManager {
                 .uri(resource.getIdentifier())
                 .header(
                     HTTPHeaderName.AUTHORIZATION,
-                    "${tokenResponse?.tokenType} ${tokenResponse?.idToken}"
+                    "${tokenResponse?.tokenType} ${tokenResponse?.accessToken}"
                 )
                 .DELETE()
                 .build()
@@ -270,7 +357,7 @@ class SolidResourceManagerImplementation: SolidResourceManager {
                 .uri(uri)
                 .header(
                     HTTPHeaderName.AUTHORIZATION,
-                    "${tokenResponse?.tokenType} ${tokenResponse?.idToken}"
+                    "${tokenResponse?.tokenType} ${tokenResponse?.accessToken}"
                 )
                 .DELETE()
                 .build()
@@ -301,33 +388,52 @@ class SolidResourceManagerImplementation: SolidResourceManager {
             .orElse(HTTPAcceptType.OCTET_STREAM)
         val string = response.body().toPlainString()
         if (SolidContainer::class.java.isAssignableFrom(clazz)) {
-            val dataSet = JsonLd
-                .toRdf(provideNormalizedDoc(string.byteInputStream()))
-                .get()
-            return clazz
-                .getConstructor(URI::class.java, MediaType::class.java, RdfDataset::class.java,
+            // Deserialize using RdfSerializer
+            val dataSet = RdfSerializer.deserialize(string.byteInputStream(), type)
+            // Try RdfMediaType constructor first, fallback to ApicatalogMediaType for compatibility
+            val rdfMediaType = RdfMediaType.of(type)
+            return try {
+                clazz.getConstructor(URI::class.java, RdfMediaType::class.java, RdfDataset::class.java,
                     Headers::class.java)
-                .newInstance(response.uri(), MediaType.of(type), dataSet, null)
+                    .newInstance(response.uri(), rdfMediaType, dataSet, null)
+            } catch (e: NoSuchMethodException) {
+                // Fallback to old MediaType constructor for backward compatibility
+                clazz.getConstructor(URI::class.java, ApicatalogMediaType::class.java, RdfDataset::class.java,
+                    Headers::class.java)
+                    .newInstance(response.uri(), ApicatalogMediaType.of(type), dataSet, null)
+            }
         }
         else if (RDFSource::class.java.isAssignableFrom(clazz)) {
-            val dataSet = JsonLd
-                .toRdf(JsonDocument.of(string.byteInputStream()))
-                .rdfDirection(JsonLdOptions.RdfDirection.I18N_DATATYPE)
-                .mode(JsonLdVersion.V1_1)
-                .produceGeneralizedRdf()
-                .get()
-            return clazz
-                .getConstructor(
+            // Deserialize using RdfSerializer
+            val dataSet = RdfSerializer.deserialize(string.byteInputStream(), type)
+            val rdfMediaType = RdfMediaType.of(type)
+            // Try RdfMediaType constructor first, fallback to ApicatalogMediaType for compatibility
+            return try {
+                clazz.getConstructor(
                     URI::class.java,
-                    MediaType::class.java,
+                    RdfMediaType::class.java,
                     RdfDataset::class.java,
                     Headers::class.java
                 ).newInstance(
                     response.uri(),
-                    MediaType.of(type),
+                    rdfMediaType,
                     dataSet,
                     null
                 )
+            } catch (e: NoSuchMethodException) {
+                // Fallback to old MediaType constructor for backward compatibility
+                clazz.getConstructor(
+                    URI::class.java,
+                    ApicatalogMediaType::class.java,
+                    RdfDataset::class.java,
+                    Headers::class.java
+                ).newInstance(
+                    response.uri(),
+                    ApicatalogMediaType.of(type),
+                    dataSet,
+                    null
+                )
+            }
         } else {
             return clazz
                 .getConstructor(URI::class.java, String::class.java, InputStream::class.java)
@@ -335,67 +441,7 @@ class SolidResourceManagerImplementation: SolidResourceManager {
         }
     }
 
-    private fun provideNormalizedDoc(input: InputStream): JsonDocument {
-        val doc = JsonDocument.of(input)
-        val newStruct = JsonProvider.instance().createObjectBuilder()
-        doc.jsonContent.get().asJsonObject().forEach {
-            if (it.key == "@graph") {
-                val graphArray = JsonProvider.instance().createArrayBuilder()
-                it.value.asJsonArray().forEach {
-                    val innerObjectBuilder = JsonProvider.instance().createObjectBuilder()
-                    it.asJsonObject().forEach {
-                        if (it.key == "@id") {
-                            if ((it.value as JsonString).string.startsWith("/")) {
-                                innerObjectBuilder.add(it.key, JsonProvider.instance().createValue("https://storage.inrupt.com${(it.value as JsonString).string}"))
-                            } else {
-                                innerObjectBuilder.add(it.key, it.value)
-                            }
-                        } else if (it.key == "ldp:contains") {
-
-                            val inArrBuil = JsonProvider.instance().createArrayBuilder()
-                            if (it.value is jakarta.json.JsonArray) {
-                                it.value.asJsonArray().forEach {
-                                    val inObjBuilder = JsonProvider.instance().createObjectBuilder()
-                                    it.asJsonObject().forEach {
-                                        if ((it.value as JsonString).string.startsWith("/")) {
-                                            inObjBuilder.add(it.key,
-                                                JsonProvider.instance()
-                                                    .createValue("https://storage.inrupt.com${(it.value as JsonString).string}")
-                                            )
-                                        } else {
-                                            inObjBuilder.add(it.key, it.value)
-                                        }
-                                    }
-                                    inArrBuil.add(inObjBuilder.build())
-                                }
-                            } else {
-                                it.value.asJsonObject().forEach {
-                                    val inObjBuilder = JsonProvider.instance().createObjectBuilder()
-                                    if ((it.value as JsonString).string.startsWith("/")) {
-                                        inObjBuilder.add(it.key,
-                                            JsonProvider.instance()
-                                                .createValue("https://storage.inrupt.com${(it.value as JsonString).string}")
-                                        )
-                                    } else {
-                                        inObjBuilder.add(it.key, it.value)
-                                    }
-                                    inArrBuil.add(inObjBuilder.build())
-                                }
-                            }
-                            innerObjectBuilder.add(it.key, inArrBuil.build())
-                        } else {
-                            innerObjectBuilder.add(it.key, it.value)
-                        }
-                    }
-                    graphArray.add(innerObjectBuilder.build())
-                }
-                newStruct.add("@graph", graphArray.build())
-            } else {
-                newStruct.add(it.key, it.value)
-            }
-        }
-        return JsonDocument.of(newStruct.build().toString().byteInputStream())
-    }
+    // Removed provideNormalizedDoc() - no longer needed as we use Jena for all format handling
 }
 
 

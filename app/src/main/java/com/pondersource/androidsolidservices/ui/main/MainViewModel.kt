@@ -19,17 +19,28 @@ class MainViewModel @Inject constructor(
 ): BaseViewModel() {
 
     private lateinit var account: Account
-    val webId : MutableState<String> = mutableStateOf(authenticator.getProfile().userInfo!!.webId)
+    val webId : MutableState<String> = mutableStateOf(
+        authenticator.getProfile().userInfo?.webId ?: ""
+    )
 
-    val storages = mutableStateOf(authenticator.getProfile().webId!!.getStorages().map { it.toString() })
+    val storages = mutableStateOf(
+        authenticator.getProfile().webId?.getStorages()?.map { it.toString() } ?: emptyList()
+    )
 
     init {
         handleAccountManagement()
     }
 
     private fun handleAccountManagement() {
+        val profile = authenticator.getProfile()
+        val userInfo = profile.userInfo
+        
+        if (userInfo == null) {
+            return // User is not logged in yet
+        }
+        
         account = Account(
-            authenticator.getProfile().userInfo!!.webId,
+            userInfo.webId,
             aSSAccountName
         )
 

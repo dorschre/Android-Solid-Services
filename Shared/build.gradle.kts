@@ -48,6 +48,19 @@ android {
     buildFeatures {
         aidl = true
     }
+    
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "/META-INF/DEPENDENCIES"
+            excludes += "/META-INF/LICENSE"
+            excludes += "/META-INF/LICENSE.txt"
+            excludes += "/META-INF/license.txt"
+            excludes += "/META-INF/NOTICE"
+            excludes += "/META-INF/NOTICE.txt"
+            excludes += "/META-INF/notice.txt"
+        }
+    }
 }
 
 dependencies {
@@ -69,7 +82,12 @@ dependencies {
     api(libs.inrupt.client.okhttp)
     api(libs.inrupt.client.openid)
     api(libs.inrupt.client.vocabulary)
+    // Note: We only use the RDF API (RdfDataset, RdfProvider, etc.) from titanium-json-ld,
+    // not the JSON-LD processing. All JSON-LD processing is now done via Apache Jena.
     api(libs.titanium.json.ld.jre8)
+    api(libs.apache.jena.libs) {
+        exclude(group = "commons-logging", module = "commons-logging")
+    }
     api(libs.glassfish.jakarta.json)
 }
 

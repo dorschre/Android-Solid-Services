@@ -8,6 +8,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import com.pondersource.androidsolidservices.ui.diagnostics.DiagnosticsScreen
+import com.pondersource.androidsolidservices.ui.diagnostics.DiagnosticsViewModel
 import com.pondersource.androidsolidservices.ui.login.Login
 import com.pondersource.androidsolidservices.ui.login.LoginViewModel
 import com.pondersource.androidsolidservices.ui.main.MainPage
@@ -33,6 +35,9 @@ fun ASSAppNavHost(
         }
         composable<MainPage> {
             MainPage(navController)
+        }
+        composable<Diagnostics> {
+            DiagnosticsScreen(navController, hiltViewModel<DiagnosticsViewModel>())
         }
     }
 }
@@ -62,3 +67,6 @@ object MainPage {
     @Serializable
     object Setting
 }
+
+@Serializable
+object Diagnostics

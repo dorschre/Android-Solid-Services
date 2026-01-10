@@ -1,7 +1,8 @@
 package com.pondersource.shared.data.webid
 
-import com.apicatalog.jsonld.http.media.MediaType
+import com.apicatalog.jsonld.http.media.MediaType as ApicatalogMediaType
 import com.apicatalog.rdf.RdfDataset
+import com.pondersource.shared.RdfMediaType
 import okhttp3.Headers
 import java.net.URI
 
@@ -9,7 +10,15 @@ class PublicTypeIndex: SettingTypeIndex {
 
     constructor(
         identifier: URI,
-        mediaType: MediaType,
+        mediaType: RdfMediaType,
+        dataset: RdfDataset?,
+        headers: Headers?
+    ): super(identifier, mediaType, dataset, headers)
+    
+    // Compatibility constructor for old MediaType
+    constructor(
+        identifier: URI,
+        mediaType: ApicatalogMediaType,
         dataset: RdfDataset?,
         headers: Headers?
     ): super(identifier, mediaType, dataset, headers)

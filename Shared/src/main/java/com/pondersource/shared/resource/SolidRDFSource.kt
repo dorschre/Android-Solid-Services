@@ -1,8 +1,9 @@
 package com.pondersource.shared.resource
 
-import com.apicatalog.jsonld.http.media.MediaType
+import com.apicatalog.jsonld.http.media.MediaType as ApicatalogMediaType
 import com.apicatalog.rdf.RdfDataset
 import com.pondersource.shared.RDFSource
+import com.pondersource.shared.RdfMediaType
 import okhttp3.Headers
 import java.net.URI
 
@@ -23,11 +24,19 @@ open class SolidRDFSource: RDFSource, SolidResources {
         identifier: URI,
         dataset: RdfDataset?,
         headers: Headers?
-    ) : this(identifier, MediaType.JSON_LD,dataset, headers)
+    ) : this(identifier, RdfMediaType.JSON_LD, dataset, headers)
 
     constructor(
         identifier: URI,
-        mediaType: MediaType,
+        mediaType: RdfMediaType,
+        dataset: RdfDataset?,
+        headers: Headers?
+    ) : super(identifier, mediaType, dataset, headers)
+    
+    // Compatibility constructor for old MediaType
+    constructor(
+        identifier: URI,
+        mediaType: ApicatalogMediaType,
         dataset: RdfDataset?,
         headers: Headers?
     ) : super(identifier, mediaType, dataset, headers)

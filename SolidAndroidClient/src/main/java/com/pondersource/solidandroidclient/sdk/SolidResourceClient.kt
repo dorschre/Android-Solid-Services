@@ -5,10 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
-import com.apicatalog.jsonld.JsonLd
-import com.apicatalog.jsonld.document.JsonDocument
-import com.apicatalog.jsonld.http.media.MediaType
+import android.util.Log
+import com.apicatalog.jsonld.http.media.MediaType as ApicatalogMediaType
 import com.apicatalog.rdf.RdfDataset
+import com.pondersource.shared.RdfMediaType
+import com.pondersource.shared.util.RdfSerializer
 import com.pondersource.shared.NonRDFSource
 import com.pondersource.shared.RDFSource
 import com.pondersource.shared.data.webid.WebId
@@ -28,6 +29,7 @@ import java.net.URI
 class SolidResourceClient {
 
     companion object {
+        private const val TAG = "SolidResourceClient"
         @Volatile
         private lateinit var INSTANCE: SolidResourceClient
 
@@ -49,13 +51,17 @@ class SolidResourceClient {
     private val hasInstalledAndroidSolidServices: () -> Boolean
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(className: ComponentName, service: IBinder) {
+            Log.d(TAG, "Resource service connected: $className")
             iASSAuthService = IASSResourceService.Stub.asInterface(service)
             connectionFlow.value = true
+            Log.d(TAG, "Resource service connection flow set to true")
         }
 
         override fun onServiceDisconnected(className: ComponentName) {
+            Log.w(TAG, "Resource service disconnected: $className")
             iASSAuthService = null
             connectionFlow.value = false
+            Log.d(TAG, "Resource service connection flow set to false")
         }
     }
 
@@ -70,28 +76,43 @@ class SolidResourceClient {
                 ANDROID_SOLID_SERVICES_CRUD_SERVICE
             )
         }
-        context.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+        Log.d(TAG, "Attempting to bind to resource service: package=$ANDROID_SOLID_SERVICES_PACKAGE_NAME, service=$ANDROID_SOLID_SERVICES_CRUD_SERVICE")
+        val bindResult = context.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+        Log.d(TAG, "bindService() result: $bindResult")
+        if (!bindResult) {
+            Log.e(TAG, "Failed to bind to resource service - bindService returned false")
+        }
     }
 
     private fun checkIfAppIsInstalled() {
-        if (!hasInstalledAndroidSolidServices()) {
+        val isInstalled = hasInstalledAndroidSolidServices()
+        Log.d(TAG, "checkIfAppIsInstalled: $isInstalled")
+        if (!isInstalled) {
+            Log.e(TAG, "Android Solid Services app is not installed")
             throw SolidException.SolidAppNotFoundException()
         }
     }
 
     private fun checkServiceConnection() {
+        val isConnected = iASSAuthService != null
+        val connectionState = connectionFlow.value
+        Log.d(TAG, "checkServiceConnection: service=${if (isConnected) "not null" else "null"}, flowState=$connectionState")
         if (iASSAuthService == null) {
+            Log.e(TAG, "Resource service is not connected")
             throw SolidException.SolidServiceConnectionException()
         }
     }
 
     fun resourceServiceConnectionState(): Flow<Boolean> {
+        Log.d(TAG, "resourceServiceConnectionState() called, current state: ${connectionFlow.value}")
         return connectionFlow
     }
 
     private fun checkBasicConditions() {
+        Log.d(TAG, "checkBasicConditions() called")
         checkIfAppIsInstalled()
         checkServiceConnection()
+        Log.d(TAG, "All basic conditions passed")
     }
 
     fun getWebId(
@@ -101,17 +122,31 @@ class SolidResourceClient {
 
         iASSAuthService!!.getWebId(object: IASSRdfResourceCallback.Stub() {
             override fun onResult(webIdResult: RDFSource) {
-                val returnValue = WebId::class.java
-                    .getConstructor(
+                val contentType = webIdResult.getContentType()
+                val dataSet = RdfSerializer.deserialize(webIdResult.getEntity(), contentType)
+                val rdfMediaType = RdfMediaType.of(contentType)
+                val returnValue = try {
+                    WebId::class.java.getConstructor(
                         URI::class.java,
-                        MediaType::class.java,
+                        RdfMediaType::class.java,
                         RdfDataset::class.java,
-                    )
-                    .newInstance(
+                    ).newInstance(
                         webIdResult.getIdentifier(),
-                        MediaType.of(webIdResult.getContentType()),
-                        JsonLd.toRdf(JsonDocument.of(webIdResult.getEntity())).get(),
+                        rdfMediaType,
+                        dataSet,
                     )
+                } catch (e: NoSuchMethodException) {
+                    // Fallback to old MediaType constructor for backward compatibility
+                    WebId::class.java.getConstructor(
+                        URI::class.java,
+                        ApicatalogMediaType::class.java,
+                        RdfDataset::class.java,
+                    ).newInstance(
+                        webIdResult.getIdentifier(),
+                        ApicatalogMediaType.of(contentType),
+                        dataSet,
+                    )
+                }
                 callback.onResult(returnValue)
             }
 
@@ -133,19 +168,35 @@ class SolidResourceClient {
                     if (resource::class.isInstance(result)) {
                         callback.onResult(result as T)
                     } else {
-                        val returnValue = resource::class.java
-                            .getConstructor(
+                        val contentType = result.getContentType()
+                        val dataSet = RdfSerializer.deserialize(result.getEntity(), contentType)
+                        val rdfMediaType = RdfMediaType.of(contentType)
+                        val returnValue = try {
+                            resource::class.java.getConstructor(
                                 URI::class.java,
-                                MediaType::class.java,
+                                RdfMediaType::class.java,
                                 RdfDataset::class.java,
                                 Headers::class.java
-                            )
-                            .newInstance(
+                            ).newInstance(
                                 result.getIdentifier(),
-                                MediaType.of(result.getContentType()),
-                                JsonLd.toRdf(JsonDocument.of(result.getEntity())).get(),
+                                rdfMediaType,
+                                dataSet,
                                 result.getHeaders()
                             )
+                        } catch (e: NoSuchMethodException) {
+                            // Fallback to old MediaType constructor for backward compatibility
+                            resource::class.java.getConstructor(
+                                URI::class.java,
+                                ApicatalogMediaType::class.java,
+                                RdfDataset::class.java,
+                                Headers::class.java
+                            ).newInstance(
+                                result.getIdentifier(),
+                                ApicatalogMediaType.of(contentType),
+                                dataSet,
+                                result.getHeaders()
+                            )
+                        }
                         callback.onResult(returnValue)
                     }
                 }
@@ -200,19 +251,35 @@ class SolidResourceClient {
                     if (clazz.isInstance(result)) {
                         callback.onResult(result as T)
                     } else {
-                        val returnValue = clazz
-                            .getConstructor(
+                        val contentType = result.getContentType()
+                        val dataSet = RdfSerializer.deserialize(result.getEntity(), contentType)
+                        val rdfMediaType = RdfMediaType.of(contentType)
+                        val returnValue = try {
+                            clazz.getConstructor(
                                 URI::class.java,
-                                MediaType::class.java,
+                                RdfMediaType::class.java,
                                 RdfDataset::class.java,
                                 Headers::class.java
-                            )
-                            .newInstance(
+                            ).newInstance(
                                 result.getIdentifier(),
-                                MediaType.of(result.getContentType()),
-                                JsonLd.toRdf(JsonDocument.of(result.getEntity())).get(),
+                                rdfMediaType,
+                                dataSet,
                                 result.getHeaders()
                             )
+                        } catch (e: NoSuchMethodException) {
+                            // Fallback to old MediaType constructor for backward compatibility
+                            clazz.getConstructor(
+                                URI::class.java,
+                                ApicatalogMediaType::class.java,
+                                RdfDataset::class.java,
+                                Headers::class.java
+                            ).newInstance(
+                                result.getIdentifier(),
+                                ApicatalogMediaType.of(contentType),
+                                dataSet,
+                                result.getHeaders()
+                            )
+                        }
                         callback.onResult(returnValue)
                     }
                 }
@@ -266,19 +333,35 @@ class SolidResourceClient {
                     if (resource::class.isInstance(result)) {
                         callback.onResult(result as T)
                     } else {
-                        val returnValue = resource::class.java
-                            .getConstructor(
+                        val contentType = result.getContentType()
+                        val dataSet = RdfSerializer.deserialize(result.getEntity(), contentType)
+                        val rdfMediaType = RdfMediaType.of(contentType)
+                        val returnValue = try {
+                            resource::class.java.getConstructor(
                                 URI::class.java,
-                                MediaType::class.java,
+                                RdfMediaType::class.java,
                                 RdfDataset::class.java,
                                 Headers::class.java
-                            )
-                            .newInstance(
+                            ).newInstance(
                                 result.getIdentifier(),
-                                MediaType.of(result.getContentType()),
-                                JsonLd.toRdf(JsonDocument.of(result.getEntity())).get(),
+                                rdfMediaType,
+                                dataSet,
                                 result.getHeaders()
                             )
+                        } catch (e: NoSuchMethodException) {
+                            // Fallback to old MediaType constructor for backward compatibility
+                            resource::class.java.getConstructor(
+                                URI::class.java,
+                                ApicatalogMediaType::class.java,
+                                RdfDataset::class.java,
+                                Headers::class.java
+                            ).newInstance(
+                                result.getIdentifier(),
+                                ApicatalogMediaType.of(contentType),
+                                dataSet,
+                                result.getHeaders()
+                            )
+                        }
                         callback.onResult(returnValue)
                     }
                 }
@@ -332,19 +415,35 @@ class SolidResourceClient {
                     if (resource::class.isInstance(result)) {
                         callback.onResult(result as T)
                     } else {
-                        val returnValue = resource::class.java
-                            .getConstructor(
+                        val contentType = result.getContentType()
+                        val dataSet = RdfSerializer.deserialize(result.getEntity(), contentType)
+                        val rdfMediaType = RdfMediaType.of(contentType)
+                        val returnValue = try {
+                            resource::class.java.getConstructor(
                                 URI::class.java,
-                                MediaType::class.java,
+                                RdfMediaType::class.java,
                                 RdfDataset::class.java,
                                 Headers::class.java
-                            )
-                            .newInstance(
+                            ).newInstance(
                                 result.getIdentifier(),
-                                MediaType.of(result.getContentType()),
-                                JsonLd.toRdf(JsonDocument.of(result.getEntity())).get(),
+                                rdfMediaType,
+                                dataSet,
                                 result.getHeaders()
                             )
+                        } catch (e: NoSuchMethodException) {
+                            // Fallback to old MediaType constructor for backward compatibility
+                            resource::class.java.getConstructor(
+                                URI::class.java,
+                                ApicatalogMediaType::class.java,
+                                RdfDataset::class.java,
+                                Headers::class.java
+                            ).newInstance(
+                                result.getIdentifier(),
+                                ApicatalogMediaType.of(contentType),
+                                dataSet,
+                                result.getHeaders()
+                            )
+                        }
                         callback.onResult(returnValue)
                     }
                 }

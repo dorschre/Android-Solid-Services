@@ -3,6 +3,7 @@ package com.pondersource.androidsolidservices.services
 import com.pondersource.androidsolidservices.R
 import android.app.AlertDialog
 import android.content.Intent
+import android.os.Binder
 import android.os.IBinder
 import android.provider.Settings
 import android.view.WindowManager
@@ -27,6 +28,7 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class ASSAuthenticatorService : LifecycleService(), SavedStateRegistryOwner {
 
+    private val TAG = "ASSAuthenticatorService"
     private val registryController = SavedStateRegistryController.create(this)
     override val savedStateRegistry: SavedStateRegistry = registryController.savedStateRegistry
 
@@ -38,8 +40,12 @@ class ASSAuthenticatorService : LifecycleService(), SavedStateRegistryOwner {
 
     lateinit var alertDialog: AlertDialog.Builder
 
+    private var boundClientCount = 0
+    private val boundClients = mutableSetOf<String>()
+
     override fun onCreate() {
         super.onCreate()
+        android.util.Log.d(TAG, "ASSAuthenticatorService onCreate() - Service created")
         registryController.performAttach()
         registryController.performRestore(null)
         setTheme(androidx.appcompat.R.style.AlertDialog_AppCompat)
@@ -49,51 +55,112 @@ class ASSAuthenticatorService : LifecycleService(), SavedStateRegistryOwner {
             .setCancelable(false)
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        android.util.Log.d(TAG, "ASSAuthenticatorService onStartCommand() - Service started, startId=$startId")
+        return super.onStartCommand(intent, flags, startId)
+    }
+
     override fun onBind(intent: Intent): IBinder {
         super.onBind(intent)
+        try {
+            val callingUid = Binder.getCallingUid()
+            val callerPackage = packageManager.getNameForUid(callingUid)
+            boundClientCount++
+            boundClients.add(callerPackage ?: "unknown")
+            android.util.Log.d(TAG, "ASSAuthenticatorService onBind() - Client bound. Caller: $callerPackage, Total bound clients: $boundClientCount")
+        } catch (e: Exception) {
+            // onBind might not have a calling UID, just track count
+            boundClientCount++
+            android.util.Log.d(TAG, "ASSAuthenticatorService onBind() - Client bound (UID unknown), Total bound clients: $boundClientCount")
+        }
         return binder
     }
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        try {
+            val callingUid = Binder.getCallingUid()
+            val callerPackage = packageManager.getNameForUid(callingUid)
+            boundClientCount = maxOf(0, boundClientCount - 1)
+            boundClients.remove(callerPackage ?: "unknown")
+            android.util.Log.d(TAG, "ASSAuthenticatorService onUnbind() - Client unbound. Caller: $callerPackage, Remaining bound clients: $boundClientCount")
+        } catch (e: Exception) {
+            // onUnbind might not have a calling UID, just track count
+            boundClientCount = maxOf(0, boundClientCount - 1)
+            android.util.Log.d(TAG, "ASSAuthenticatorService onUnbind() - Client unbound (UID unknown), Remaining bound clients: $boundClientCount")
+        }
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        android.util.Log.d(TAG, "ASSAuthenticatorService onDestroy() - Service destroyed. Final bound client count: $boundClientCount")
+        boundClientCount = 0
+        boundClients.clear()
+    }
+
+    fun getBoundClientCount(): Int = boundClientCount
+    fun getBoundClients(): Set<String> = boundClients.toSet()
+
     private val binder = object : IASSAuthenticatorService.Stub() {
         override fun hasLoggedIn(): Boolean {
-            return authenticator.isUserAuthorized()
+            val isAuthorized = authenticator.isUserAuthorized()
+            android.util.Log.d(TAG, "hasLoggedIn() called, returning: $isAuthorized")
+            return isAuthorized
         }
 
         override fun isAppAuthorized(): Boolean {
-            return accessGrantRepository.hasAccessGrant(packageManager.getNameForUid(getCallingUid())!!)
+            val callerUid = getCallingUid()
+            val packageName = packageManager.getNameForUid(callerUid)
+            android.util.Log.d(TAG, "isAppAuthorized() called for UID: $callerUid, package: $packageName")
+            val hasAccess = accessGrantRepository.hasAccessGrant(packageName!!)
+            android.util.Log.d(TAG, "isAppAuthorized() returning: $hasAccess for package: $packageName")
+            return hasAccess
         }
 
         override fun requestLogin(callback: IASSLoginCallback) {
+            val packageName = packageManager.getNameForUid(getCallingUid())!!
+            android.util.Log.d(TAG, "requestLogin() called for package: $packageName")
             if (Settings.canDrawOverlays(this@ASSAuthenticatorService)) {
-                val packageName = packageManager.getNameForUid(getCallingUid())!!
+                android.util.Log.d(TAG, "Overlay permission granted")
                 val name = packageManager.getApplicationLabel(
                     packageManager.getApplicationInfo(
                         packageName,
                         0
                     )
                 ).toString()
-                if (hasLoggedIn()) {
-                    if (isAppAuthorized()) {
+                android.util.Log.d(TAG, "App name: $name")
+                val loggedIn = hasLoggedIn()
+                android.util.Log.d(TAG, "User logged in status: $loggedIn")
+                if (loggedIn) {
+                    val appAuthorized = isAppAuthorized()
+                    android.util.Log.d(TAG, "App authorized status: $appAuthorized")
+                    if (appAuthorized) {
+                        android.util.Log.d(TAG, "App already authorized, returning success")
                         callback.onResult(true)
                     } else {
+                        android.util.Log.d(TAG, "App not authorized, showing login dialog")
                         showLoginDialog(
-                            packageManager.getNameForUid(getCallingUid())!!,
+                            packageName,
                             name,
                             callback
                         )
                     }
                 } else {
+                    android.util.Log.w(TAG, "User has not logged in to Android Solid Services")
                     callback.onError(SOLID_NOT_LOGGED_IN, "User has not logged in.")
                 }
             } else {
+                android.util.Log.e(TAG, "Overlay permission not granted")
                 callback.onError(DRAW_OVERLAY_NOT_PERMITTED, "Android Solid Services doesn't have permission to draw overlay. Please ask user to enable overlay drawing for Android Solid Services in app settings.")
             }
         }
 
         override fun disconnectFromSolid(callback: IASSLogoutCallback) {
             val packageName = packageManager.getNameForUid(getCallingUid())!!
+            android.util.Log.d(TAG, "disconnectFromSolid() called for package: $packageName")
             lifecycleScope.launch {
                 accessGrantRepository.revokeAccessGrant(packageName)
+                android.util.Log.d(TAG, "Access grant revoked for package: $packageName")
                 callback.onResult(true)
             }
         }
@@ -110,11 +177,13 @@ class ASSAuthenticatorService : LifecycleService(), SavedStateRegistryOwner {
                 .setTitle("Permission Request")
                 .setMessage("$appName wants to access your Solid pod. Do you allow?")
                 .setNegativeButton("Reject") { dialog, _ ->
+                    android.util.Log.d(TAG, "User rejected access for app: $appName ($appPackageName)")
                     accessGrantRepository.revokeAccessGrant(appPackageName)
                     dialog.dismiss()
                     callback.onResult(false)
                 }
                 .setPositiveButton("Allow") { dialog, _ ->
+                    android.util.Log.d(TAG, "User granted access to app: $appName ($appPackageName)")
                     accessGrantRepository.addAccessGrant(appPackageName, appName)
                     dialog.dismiss()
                     callback.onResult(true)

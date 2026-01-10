@@ -1,7 +1,8 @@
 package com.pondersource.shared.data.datamodule.movie.rdf
 
-import com.apicatalog.jsonld.http.media.MediaType
+import com.apicatalog.jsonld.http.media.MediaType as ApicatalogMediaType
 import com.apicatalog.rdf.RdfDataset
+import com.pondersource.shared.RdfMediaType
 import com.inrupt.client.vocabulary.RDF
 import com.pondersource.shared.RDFSource
 import com.pondersource.shared.vocab.ExtendedXsdConstants
@@ -40,13 +41,21 @@ class MovieRDF: RDFSource {
 
     constructor(
         identifier: URI,
-        mediaType: MediaType,
+        mediaType: RdfMediaType,
         dataset: RdfDataset,
     ) : super(identifier, mediaType, dataset)
 
     constructor(
         identifier: URI,
-        mediaType: MediaType,
+        mediaType: RdfMediaType,
+        dataset: RdfDataset?,
+        headers: Headers?
+    ) : super(identifier, mediaType, dataset, headers)
+    
+    // Compatibility constructor for old MediaType
+    constructor(
+        identifier: URI,
+        mediaType: ApicatalogMediaType,
         dataset: RdfDataset?,
         headers: Headers?
     ) : super(identifier, mediaType, dataset, headers)
