@@ -2,10 +2,13 @@ package com.pondersource.androidsolidservices.ui.main
 
 import android.accounts.Account
 import android.accounts.AccountManager
+import android.app.Application
+import android.os.Build
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.viewModelScope
 import com.pondersource.androidsolidservices.base.BaseViewModel
 import com.pondersource.androidsolidservices.base.Constants
+import com.pondersource.androidsolidservices.utils.BatteryOptimizationHelper
 import com.pondersource.solidandroidapi.Authenticator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.launch
@@ -17,6 +20,7 @@ class SettingViewModel @Inject constructor(
     private val accountManager: AccountManager,
     private val authenticator: Authenticator,
     @Named(Constants.ASS_ACCOUNT_NAME) private val aSSAccountName: String,
+    private val application: Application,
 ): BaseViewModel() {
 
     companion object {
@@ -26,9 +30,31 @@ class SettingViewModel @Inject constructor(
     private var account: Account? = null
     val logoutLoading = mutableStateOf(false)
     val logoutResult = mutableStateOf(false)
+    val isBatteryOptimizationIgnored = mutableStateOf<Boolean?>(null)
 
     init {
         handleAccountManagement()
+        checkBatteryOptimizationStatus()
+    }
+    
+    fun checkBatteryOptimizationStatus() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            isBatteryOptimizationIgnored.value = BatteryOptimizationHelper.isIgnoringBatteryOptimizations(application)
+        } else {
+            isBatteryOptimizationIgnored.value = true // Not applicable for older versions
+        }
+    }
+    
+    fun requestBatteryOptimizationExemption() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            BatteryOptimizationHelper.requestBatteryOptimizationExemption(application)
+        }
+    }
+    
+    fun openBatteryOptimizationSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            BatteryOptimizationHelper.openBatteryOptimizationSettings(application)
+        }
     }
 
     fun logout() {

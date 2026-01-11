@@ -4,9 +4,12 @@ import com.pondersource.androidsolidservices.R
 import android.app.AlertDialog
 import android.content.Intent
 import android.os.Binder
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.Settings
 import android.view.WindowManager
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
@@ -42,10 +45,14 @@ class ASSAuthenticatorService : LifecycleService(), SavedStateRegistryOwner {
 
     private var boundClientCount = 0
     private val boundClients = mutableSetOf<String>()
+    private var isForeground = false
+    private val handler = Handler(Looper.getMainLooper())
+    private var stopSelfRunnable: Runnable? = null
 
     override fun onCreate() {
         super.onCreate()
         android.util.Log.d(TAG, "ASSAuthenticatorService onCreate() - Service created")
+        ServiceNotificationManager.createNotificationChannels(this)
         registryController.performAttach()
         registryController.performRestore(null)
         setTheme(androidx.appcompat.R.style.AlertDialog_AppCompat)
@@ -57,7 +64,12 @@ class ASSAuthenticatorService : LifecycleService(), SavedStateRegistryOwner {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         android.util.Log.d(TAG, "ASSAuthenticatorService onStartCommand() - Service started, startId=$startId")
-        return super.onStartCommand(intent, flags, startId)
+        // Start as foreground if we have bound clients but aren't foreground yet
+        if (boundClientCount > 0 && !isForeground) {
+            startForegroundService()
+        }
+        // Return START_STICKY to allow Android to restart the service if killed
+        return START_STICKY
     }
 
     override fun onBind(intent: Intent): IBinder {
@@ -68,10 +80,20 @@ class ASSAuthenticatorService : LifecycleService(), SavedStateRegistryOwner {
             boundClientCount++
             boundClients.add(callerPackage ?: "unknown")
             android.util.Log.d(TAG, "ASSAuthenticatorService onBind() - Client bound. Caller: $callerPackage, Total bound clients: $boundClientCount")
+            
+            // Start foreground service when first client binds
+            if (boundClientCount == 1 && !isForeground) {
+                startForegroundService()
+            }
         } catch (e: Exception) {
             // onBind might not have a calling UID, just track count
             boundClientCount++
             android.util.Log.d(TAG, "ASSAuthenticatorService onBind() - Client bound (UID unknown), Total bound clients: $boundClientCount")
+            
+            // Start foreground service when first client binds
+            if (boundClientCount == 1 && !isForeground) {
+                startForegroundService()
+            }
         }
         return binder
     }
@@ -88,14 +110,64 @@ class ASSAuthenticatorService : LifecycleService(), SavedStateRegistryOwner {
             boundClientCount = maxOf(0, boundClientCount - 1)
             android.util.Log.d(TAG, "ASSAuthenticatorService onUnbind() - Client unbound (UID unknown), Remaining bound clients: $boundClientCount")
         }
+        
+        // Stop foreground service when last client unbinds (with a grace period for rapid re-binds)
+        if (boundClientCount == 0 && isForeground) {
+            stopForegroundServiceWithDelay()
+        }
+        
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         super.onDestroy()
         android.util.Log.d(TAG, "ASSAuthenticatorService onDestroy() - Service destroyed. Final bound client count: $boundClientCount")
+        // Cancel any pending stop self runnable
+        stopSelfRunnable?.let { handler.removeCallbacks(it) }
         boundClientCount = 0
         boundClients.clear()
+        isForeground = false
+    }
+    
+    /**
+     * Starts the service in the foreground with a notification.
+     */
+    private fun startForegroundService() {
+        if (isForeground) {
+            android.util.Log.d(TAG, "Service already in foreground, skipping startForeground")
+            return
+        }
+        
+        val notification = ServiceNotificationManager.buildAuthenticatorServiceNotification(this)
+        ServiceCompat.startForeground(
+            this,
+            ServiceNotificationManager.NOTIFICATION_ID_AUTHENTICATOR_SERVICE,
+            notification,
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        )
+        isForeground = true
+        android.util.Log.d(TAG, "ASSAuthenticatorService started in foreground")
+    }
+    
+    /**
+     * Stops the foreground service with a delay to handle rapid re-binds.
+     * Uses a 5-second grace period before actually stopping.
+     */
+    private fun stopForegroundServiceWithDelay() {
+        // Cancel any existing stop runnable
+        stopSelfRunnable?.let { handler.removeCallbacks(it) }
+        
+        // Schedule stop after grace period
+        stopSelfRunnable = Runnable {
+            if (boundClientCount == 0 && isForeground) {
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                isForeground = false
+                android.util.Log.d(TAG, "ASSAuthenticatorService stopped from foreground")
+                // Optionally stop the service completely after a longer delay
+                // handler.postDelayed({ stopSelf() }, 10000) // Stop completely after 10 seconds
+            }
+        }
+        handler.postDelayed(stopSelfRunnable!!, 5000) // 5 second grace period
     }
 
     fun getBoundClientCount(): Int = boundClientCount

@@ -14,4 +14,28 @@
     <string name="setting">Settings</string>
     <string name="access_grant">Access Grants</string>
     <string name="main">Main</string>
+    
+    <!-- Notification channel names -->
+    <string name="notification_channel_resource_service">Resource Service</string>
+    <string name="notification_channel_resource_service_description">Notifications for Solid resource operations</string>
+    <string name="notification_channel_authenticator_service">Authenticator Service</string>
+    <string name="notification_channel_authenticator_service_description">Notifications for Solid authentication operations</string>
+    <string name="notification_channel_data_modules_service">Data Modules Service</string>
+    <string name="notification_channel_data_modules_service_description">Notifications for Solid data module operations</string>
+    
+    <!-- Notification content -->
+    <string name="notification_resource_service_title">Solid Resource Service</string>
+    <string name="notification_resource_service_text">Service is managing Solid resources</string>
+    <string name="notification_authenticator_service_title">Solid Authenticator Service</string>
+    <string name="notification_authenticator_service_text">Service is handling authentication</string>
+    <string name="notification_data_modules_service_title">Solid Data Modules Service</string>
+    <string name="notification_data_modules_service_text">Service is managing data modules</string>
+    
+    <!-- Battery optimization -->
+    <string name="battery_optimization_explanation">Android Solid Services needs to run in the background to handle requests from other apps. To ensure reliable operation, please disable battery optimization for this app. This will prevent the system from killing the service when the app is in the background.</string>
+    <string name="battery_optimization_title">Battery Optimization</string>
+    <string name="battery_optimization_request">Request Battery Optimization Exemption</string>
+    <string name="battery_optimization_status_optimized">Battery optimization is enabled. This may affect service reliability.</string>
+    <string name="battery_optimization_status_ignored">Battery optimization is disabled. Service should run reliably.</string>
+    <string name="battery_optimization_open_settings">Open Battery Settings</string>
 </resources>
