@@ -28,6 +28,8 @@ class SolidResourceManagerImplementation: SolidResourceManager {
 
     companion object {
         private const val TAG = "SolidResourceManager"
+        private const val HTTP_STATUS_UNAUTHORIZED = 401
+
         @Volatile
         private lateinit var INSTANCE: SolidResourceManager
 
@@ -69,6 +71,16 @@ class SolidResourceManagerImplementation: SolidResourceManager {
         }
     }
 
+    /**
+     * On 401, force refresh and update client session so the next request uses a fresh token.
+     * @return New TokenResponse if refresh succeeded, null otherwise (caller should not retry)
+     */
+    private suspend fun refreshTokenAndUpdateClientOnUnauthorized(): TokenResponse? {
+        val tokenResponse = auth.performTokenRefresh() ?: return null
+        updateClientWithNewToken(tokenResponse.idToken!!)
+        return tokenResponse
+    }
+
     override suspend fun <T: Resource> read(
         resource: URI,
         clazz: Class<T>,
@@ -98,10 +110,25 @@ class SolidResourceManagerImplementation: SolidResourceManager {
                 Log.d(TAG, "  Authorization: ${tokenResponse?.tokenType} ${tokenResponse?.idToken?.take(20)}...")
             }
 
-            val response: Response<InputStream> = client.send(
+            var response: Response<InputStream> = client.send(
                 request,
                 Response.BodyHandlers.ofInputStream()
             )
+
+            // Retry once with refreshed token on 401 (e.g. server-side expiry or clock skew)
+            if (response.statusCode() == HTTP_STATUS_UNAUTHORIZED) {
+                val newToken = refreshTokenAndUpdateClientOnUnauthorized()
+                if (newToken != null) {
+                    Log.d(TAG, "Retrying GET after token refresh (previous 401)")
+                    val retryRequest = Request.newBuilder()
+                        .uri(resource)
+                        .header(HTTPHeaderName.ACCEPT, if (RDFSource::class.java.isAssignableFrom(clazz)) HTTPAcceptType.JSON_LD else HTTPAcceptType.ANY)
+                        .header(HTTPHeaderName.AUTHORIZATION, "${newToken.tokenType} ${newToken.accessToken}")
+                        .GET()
+                        .build()
+                    response = client.send(retryRequest, Response.BodyHandlers.ofInputStream())
+                }
+            }
 
             // Log response details
             Log.d(TAG, "=== HTTP GET Response ===")
@@ -271,10 +298,27 @@ class SolidResourceManagerImplementation: SolidResourceManager {
                 Log.d(TAG, "Could not determine request body size: ${e.message}")
             }
 
-            val response: Response<InputStream> = client.send(
+            var response: Response<InputStream> = client.send(
                 request,
                 Response.BodyHandlers.ofInputStream()
             )
+
+            // Retry once with refreshed token on 401
+            if (response.statusCode() == HTTP_STATUS_UNAUTHORIZED) {
+                val newToken = refreshTokenAndUpdateClientOnUnauthorized()
+                if (newToken != null) {
+                    Log.d(TAG, "Retrying PUT (rawCreate) after token refresh (previous 401)")
+                    val retryRequest = Request.newBuilder()
+                        .uri(resource.getIdentifier())
+                        .type(resource.getContentType())
+                        .header(HTTPHeaderName.LINK, type)
+                        .header(HTTPHeaderName.ACCEPT, resource.getContentType())
+                        .header(HTTPHeaderName.AUTHORIZATION, "${newToken.tokenType} ${newToken.accessToken}")
+                        .PUT(Request.BodyPublishers.ofInputStream(resource.getEntity()))
+                        .build()
+                    response = client.send(retryRequest, Response.BodyHandlers.ofInputStream())
+                }
+            }
 
             // Log response details
             Log.d(TAG, "=== HTTP PUT Response (rawCreate) ===")
@@ -318,9 +362,9 @@ class SolidResourceManagerImplementation: SolidResourceManager {
         resource: T
     ): SolidNetworkResponse<T> {
         try {
-            val tokenResponse = handleTokenRefreshAndReturn()
+            var tokenResponse = handleTokenRefreshAndReturn()
 
-            val request: Request = Request.newBuilder()
+            var request = Request.newBuilder()
                 .uri(resource.getIdentifier())
                 .header(
                     HTTPHeaderName.AUTHORIZATION,
@@ -329,10 +373,23 @@ class SolidResourceManagerImplementation: SolidResourceManager {
                 .DELETE()
                 .build()
 
-            val response: Response<InputStream> = client.send(
+            var response: Response<InputStream> = client.send(
                 request,
                 Response.BodyHandlers.ofInputStream()
             )
+
+            if (response.statusCode() == HTTP_STATUS_UNAUTHORIZED) {
+                val newToken = refreshTokenAndUpdateClientOnUnauthorized()
+                if (newToken != null) {
+                    Log.d(TAG, "Retrying DELETE (resource) after token refresh (previous 401)")
+                    request = Request.newBuilder()
+                        .uri(resource.getIdentifier())
+                        .header(HTTPHeaderName.AUTHORIZATION, "${newToken.tokenType} ${newToken.accessToken}")
+                        .DELETE()
+                        .build()
+                    response = client.send(request, Response.BodyHandlers.ofInputStream())
+                }
+            }
 
             if (response.isSuccessful()) {
                 return SolidNetworkResponse.Success(resource)
@@ -351,9 +408,9 @@ class SolidResourceManagerImplementation: SolidResourceManager {
         uri: URI
     ): SolidNetworkResponse<Boolean> {
         try {
-            val tokenResponse = handleTokenRefreshAndReturn()
+            var tokenResponse = handleTokenRefreshAndReturn()
 
-            val request: Request = Request.newBuilder()
+            var request = Request.newBuilder()
                 .uri(uri)
                 .header(
                     HTTPHeaderName.AUTHORIZATION,
@@ -362,10 +419,23 @@ class SolidResourceManagerImplementation: SolidResourceManager {
                 .DELETE()
                 .build()
 
-            val response: Response<InputStream> = client.send(
+            var response: Response<InputStream> = client.send(
                 request,
                 Response.BodyHandlers.ofInputStream()
             )
+
+            if (response.statusCode() == HTTP_STATUS_UNAUTHORIZED) {
+                val newToken = refreshTokenAndUpdateClientOnUnauthorized()
+                if (newToken != null) {
+                    Log.d(TAG, "Retrying DELETE (uri) after token refresh (previous 401)")
+                    request = Request.newBuilder()
+                        .uri(uri)
+                        .header(HTTPHeaderName.AUTHORIZATION, "${newToken.tokenType} ${newToken.accessToken}")
+                        .DELETE()
+                        .build()
+                    response = client.send(request, Response.BodyHandlers.ofInputStream())
+                }
+            }
 
             if (response.isSuccessful()) {
                 return SolidNetworkResponse.Success(true)

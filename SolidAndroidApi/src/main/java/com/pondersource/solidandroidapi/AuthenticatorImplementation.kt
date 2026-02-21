@@ -53,6 +53,9 @@ import kotlin.coroutines.suspendCoroutine
 class AuthenticatorImplementation : Authenticator {
 
     companion object {
+        /** Grace period in ms before expiry when we consider the token to need refresh (e.g. 5 minutes). */
+        private const val TOKEN_REFRESH_GRACE_MS = 300_000L
+
         @Volatile
         private lateinit var INSTANCE: Authenticator
 
@@ -336,7 +339,15 @@ class AuthenticatorImplementation : Authenticator {
     }
 
     override fun needsTokenRefresh(): Boolean {
-        return (System.currentTimeMillis() + 10_000L) > profile.authState.lastTokenResponse!!.accessTokenExpirationTime!!
+        val lastTokenResponse = profile.authState.lastTokenResponse ?: return true
+        val expirationTime = lastTokenResponse.accessTokenExpirationTime ?: return true
+        val nowWithGraceMs = System.currentTimeMillis() + TOKEN_REFRESH_GRACE_MS
+        return nowWithGraceMs > expirationTime
+    }
+
+    override suspend fun performTokenRefresh(): TokenResponse? {
+        val (tokenResponse, _) = refreshToken()
+        return tokenResponse
     }
 
     override fun isUserAuthorized(): Boolean {

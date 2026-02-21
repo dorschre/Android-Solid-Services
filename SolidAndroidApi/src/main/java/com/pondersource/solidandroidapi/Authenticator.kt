@@ -45,10 +45,17 @@ interface Authenticator {
     suspend fun getLastTokenResponse(): net.openid.appauth.TokenResponse?
 
     /**
-     * Checks if the user token needs to be refreshed
-     * @return bool
+     * Checks if the user token needs to be refreshed (e.g. expired or within grace period).
+     * @return true if token should be refreshed before use
      */
     fun needsTokenRefresh(): Boolean
+
+    /**
+     * Forces a token refresh (e.g. after a 401 from the server). Use when the server rejects
+     * the token even though [needsTokenRefresh] was false (e.g. clock skew or server-side expiry).
+     * @return New [net.openid.appauth.TokenResponse] if refresh succeeded, null otherwise
+     */
+    suspend fun performTokenRefresh(): net.openid.appauth.TokenResponse?
 
     /**
      * Checks if the user is authorized
