@@ -31,6 +31,12 @@
     <string name="notification_data_modules_service_title">Solid Data Modules Service</string>
     <string name="notification_data_modules_service_text">Service is managing data modules</string>
     
+    <!-- Overlay permission -->
+    <string name="overlay_permission_title">Overlay Permission Required</string>
+    <string name="overlay_permission_explanation">Android Solid Services needs permission to draw over other apps. This allows it to show authorization dialogs when another app requests access to your Solid Pod. Without this permission, third-party apps will not be able to connect.</string>
+    <string name="overlay_permission_grant">Grant Permission</string>
+    <string name="overlay_permission_skip">Skip for Now</string>
+
     <!-- Battery optimization -->
     <string name="battery_optimization_explanation">Android Solid Services needs to run in the background to handle requests from other apps. To ensure reliable operation, please disable battery optimization for this app. This will prevent the system from killing the service when the app is in the background.</string>
     <string name="battery_optimization_title">Battery Optimization</string>

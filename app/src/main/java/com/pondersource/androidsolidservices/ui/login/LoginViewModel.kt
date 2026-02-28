@@ -1,9 +1,11 @@
 package com.pondersource.androidsolidservices.ui.login
 
+import android.app.Application
 import android.content.Intent
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.viewModelScope
 import com.pondersource.androidsolidservices.base.BaseViewModel
+import com.pondersource.androidsolidservices.workers.TokenRefreshScheduler
 import com.pondersource.solidandroidapi.Authenticator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.launch
@@ -13,7 +15,8 @@ import javax.inject.Inject
 
 @HiltViewModel
 class LoginViewModel @Inject constructor(
-    val authenticator : Authenticator
+    val authenticator: Authenticator,
+    private val application: Application,
 ): BaseViewModel() {
 
     companion object {
@@ -82,6 +85,7 @@ class LoginViewModel @Inject constructor(
             if(isLoggedIn()) {
                 loginBrowserIntentErrorMessage.value = null
                 loginResult.value = true
+                TokenRefreshScheduler.schedule(application)
             } else {
                 loginResult.value = false
                 if (authorizationException != null) {
