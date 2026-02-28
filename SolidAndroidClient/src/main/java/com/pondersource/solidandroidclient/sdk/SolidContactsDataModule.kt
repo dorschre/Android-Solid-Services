@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
+import android.util.Log
 import com.pondersource.shared.data.datamodule.contact.AddressBook
 import com.pondersource.shared.data.datamodule.contact.AddressBookList
 import com.pondersource.shared.data.datamodule.contact.FullContact
@@ -26,6 +27,7 @@ import kotlin.coroutines.suspendCoroutine
 class SolidContactsDataModule {
 
     companion object {
+        private const val TAG = "SolidContactsDataModule"
         @Volatile
         private lateinit var INSTANCE: SolidContactsDataModule
 
@@ -44,15 +46,18 @@ class SolidContactsDataModule {
     private var iASSDataModulesService: IASSDataModulesService? = null
     private var iASSContactsModuleInterface: IASSContactsModuleInterface? = null
     private val ContactsConnectionFlow: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    private lateinit var appContext: Context
+    private lateinit var bindIntent: Intent
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(className: ComponentName, service: IBinder) {
+            Log.d(TAG, "Data modules service connected: $className")
             iASSDataModulesService = IASSDataModulesService.Stub.asInterface(service)
             iASSContactsModuleInterface = iASSDataModulesService!!.contactsDataModuleInterface
             ContactsConnectionFlow.value = true
-
         }
 
         override fun onServiceDisconnected(className: ComponentName) {
+            Log.w(TAG, "Data modules service disconnected: $className — will re-bind when service restarts")
             iASSDataModulesService = null
             iASSContactsModuleInterface = null
             ContactsConnectionFlow.value = false
@@ -62,13 +67,22 @@ class SolidContactsDataModule {
     private constructor(
         context: Context,
     ) {
-        val intent = Intent().apply {
+        this.appContext = context.applicationContext
+        this.bindIntent = Intent().apply {
             setClassName(
                 ANDROID_SOLID_SERVICES_PACKAGE_NAME,
                 ANDROID_SOLID_SERVICES_DATA_MODULES_SERVICE
             )
         }
-        context.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+        bind()
+    }
+
+    private fun bind() {
+        val bound = appContext.bindService(bindIntent, serviceConnection, Context.BIND_AUTO_CREATE)
+        Log.d(TAG, "bindService() result: $bound")
+        if (!bound) {
+            Log.e(TAG, "bindService() returned false — ASS data modules service not found or not exported")
+        }
     }
 
     private fun checkService() {

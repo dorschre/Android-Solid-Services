@@ -49,6 +49,8 @@ class SolidSignInClient {
     private val hasInstalledAndroidSolidServices: () -> Boolean
     private val connectionFlow: MutableStateFlow<Boolean> = MutableStateFlow(false)
     private var iASSAuthService: IASSAuthenticatorService? = null
+    private lateinit var appContext: Context
+    private lateinit var bindIntent: Intent
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(className: ComponentName, service: IBinder) {
             Log.d(TAG, "Service connected: $className")
@@ -58,10 +60,9 @@ class SolidSignInClient {
         }
 
         override fun onServiceDisconnected(className: ComponentName) {
-            Log.w(TAG, "Service disconnected: $className")
+            Log.w(TAG, "Service disconnected: $className — will re-bind when service restarts")
             iASSAuthService = null
             connectionFlow.value = false
-            Log.d(TAG, "Connection flow set to false")
         }
     }
 
@@ -70,16 +71,25 @@ class SolidSignInClient {
         applicationInfo: ApplicationInfo,
         hasInstalledAndroidSolidServices: () -> Boolean
     ) {
+        this.appContext = context.applicationContext
         this.applicationInfo = applicationInfo
-        this.applicationName = context.packageManager.getApplicationLabel(this.applicationInfo).toString()
+        this.applicationName = appContext.packageManager.getApplicationLabel(this.applicationInfo).toString()
         this.hasInstalledAndroidSolidServices = hasInstalledAndroidSolidServices
-        val intent = Intent().apply {
+        this.bindIntent = Intent().apply {
             setClassName(
                 ANDROID_SOLID_SERVICES_PACKAGE_NAME,
                 ANDROID_SOLID_SERVICES_AUTH_SERVICE
             )
         }
-        context.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+        bind()
+    }
+
+    private fun bind() {
+        val bound = appContext.bindService(bindIntent, serviceConnection, Context.BIND_AUTO_CREATE)
+        Log.d(TAG, "bindService() result: $bound")
+        if (!bound) {
+            Log.e(TAG, "bindService() returned false — ASS authenticator service not found or not exported")
+        }
     }
 
     fun authServiceConnectionState(): Flow<Boolean> {
