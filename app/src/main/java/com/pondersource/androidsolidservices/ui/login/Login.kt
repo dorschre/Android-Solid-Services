@@ -13,8 +13,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -72,6 +76,7 @@ fun Login(
     }
 
     var webIdInput by remember { mutableStateOf("") }
+    var oidcIssuerInput by remember { mutableStateOf("") }
 
     Box(
         modifier = Modifier
@@ -82,10 +87,22 @@ fun Login(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(16.dp),
+                    .padding(16.dp)
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
+                if (viewModel.loginBrowserIntentErrorMessage.value != null) {
+                    Text(
+                        text = viewModel.loginBrowserIntentErrorMessage.value!!,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 16.dp)
+                    )
+                }
+
                 Button(
                     onClick = {
                         viewModel.loginWithInruptCom()
@@ -128,6 +145,38 @@ fun Login(
                     enabled = webIdInput.isNotBlank()
                 ) {
                     Text(text = stringResource(R.string.login))
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+                HorizontalDivider()
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "or",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                OutlinedTextField(
+                    value = oidcIssuerInput,
+                    onValueChange = { oidcIssuerInput = it },
+                    label = { Text(stringResource(R.string.oidc_issuer_input_hint)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Button(
+                    onClick = {
+                        if (oidcIssuerInput.isNotBlank()) {
+                            viewModel.loginWithCustomOidcIssuer(oidcIssuerInput.trim())
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = oidcIssuerInput.isNotBlank()
+                ) {
+                    Text(text = stringResource(R.string.login_with_custom_idp))
                 }
             }
         } else if (viewModel.loginLoading.value == true) {

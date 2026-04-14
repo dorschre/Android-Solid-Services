@@ -3,6 +3,7 @@ package com.pondersource.solidandroidapi
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import com.apicatalog.jsonld.http.media.MediaType as ApicatalogMediaType
 import com.apicatalog.rdf.RdfDataset
 import com.pondersource.shared.RdfMediaType
@@ -25,16 +26,26 @@ import com.pondersource.shared.util.isSuccessful
 import com.pondersource.shared.util.toPlainString
 import com.pondersource.solidandroidapi.repository.UserRepository
 import com.pondersource.solidandroidapi.repository.UserRepositoryImplementation
+import net.openid.appauth.AppAuthConfiguration
 import net.openid.appauth.AuthorizationException
 import net.openid.appauth.AuthorizationRequest
 import net.openid.appauth.AuthorizationResponse
 import net.openid.appauth.AuthorizationService
 import net.openid.appauth.AuthorizationServiceConfiguration
+import net.openid.appauth.AuthorizationServiceDiscovery
 import net.openid.appauth.ClientSecretBasic
+import net.openid.appauth.ClientSecretPost
 import net.openid.appauth.EndSessionRequest
+import net.openid.appauth.NoClientAuthentication
 import net.openid.appauth.RegistrationRequest
 import net.openid.appauth.ResponseTypeValues
 import net.openid.appauth.TokenResponse
+import net.openid.appauth.connectivity.ConnectionBuilder
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import net.openid.appauth.TokenRequest
+import org.json.JSONObject
 import org.jose4j.jwk.HttpsJwks
 import org.jose4j.jwt.JwtClaims
 import org.jose4j.jwt.NumericDate
@@ -45,6 +56,7 @@ import java.io.InputStream
 import java.net.URI
 import java.time.Instant
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
 
 /**
@@ -53,8 +65,24 @@ import kotlin.coroutines.suspendCoroutine
 class AuthenticatorImplementation : Authenticator {
 
     companion object {
-        /** Grace period in ms before expiry when we consider the token to need refresh (e.g. 5 minutes). */
+        private const val TAG = "AuthenticatorImpl"
         private const val TOKEN_REFRESH_GRACE_MS = 300_000L
+        private const val CONNECTION_TIMEOUT_MS = 15_000
+        private const val READ_TIMEOUT_MS = 10_000
+
+        /**
+         * A [ConnectionBuilder] that allows both HTTP and HTTPS connections.
+         * AppAuth's [net.openid.appauth.connectivity.DefaultConnectionBuilder] hard-rejects
+         * HTTP, which prevents connecting to local Solid servers (e.g. JSS) running without SSL.
+         */
+        private val HTTP_AND_HTTPS_CONNECTION_BUILDER = ConnectionBuilder { uri ->
+            val url = URL(uri.toString())
+            val conn = url.openConnection() as HttpURLConnection
+            conn.connectTimeout = CONNECTION_TIMEOUT_MS
+            conn.readTimeout = READ_TIMEOUT_MS
+            conn.instanceFollowRedirects = false
+            conn
+        }
 
         @Volatile
         private lateinit var INSTANCE: Authenticator
@@ -79,7 +107,10 @@ class AuthenticatorImplementation : Authenticator {
         context: Context,
     ) {
         this.userRepository = UserRepositoryImplementation.getInstance(context)
-        this.authService = AuthorizationService(context)
+        val appAuthConfig = AppAuthConfiguration.Builder()
+            .setConnectionBuilder(HTTP_AND_HTTPS_CONNECTION_BUILDER)
+            .build()
+        this.authService = AuthorizationService(context, appAuthConfig)
         this.profile = userRepository.readProfile()
     }
 
@@ -107,22 +138,44 @@ class AuthenticatorImplementation : Authenticator {
     }
 
     private fun getUserInfoFromIdToken(): UserInfo? {
-        if (isUserAuthorized()) {
-            val webId = getWebId(profile.authState.idToken!!)
-            return UserInfo(webId)
-        } else {
-            return null
-            //TODO(Not authorized user)
-        }
+        if (!isUserAuthorized()) return null
+        val idToken = profile.authState.idToken ?: return null
+        val webId = getWebId(idToken)
+        return UserInfo(webId)
     }
 
     private suspend fun getAuthorizationConf(
         oidcIssuer: String
-    ): Pair<AuthorizationServiceConfiguration?, AuthorizationException?>{
+    ): Pair<AuthorizationServiceConfiguration?, AuthorizationException?> {
         return suspendCoroutine { cont ->
-            AuthorizationServiceConfiguration.fetchFromIssuer(Uri.parse(oidcIssuer)) { serviceConfiguration, exception ->
-                cont.resume(Pair(serviceConfiguration, exception))
-            }
+            Thread {
+                try {
+                    val discoveryUri = Uri.parse(oidcIssuer).buildUpon()
+                        .appendPath(".well-known")
+                        .appendPath("openid-configuration")
+                        .build()
+                    val conn = HTTP_AND_HTTPS_CONNECTION_BUILDER.openConnection(discoveryUri)
+                    conn.setRequestProperty("Accept", "application/json")
+                    val responseCode = (conn as HttpURLConnection).responseCode
+                    if (responseCode == HttpURLConnection.HTTP_OK) {
+                        val body = conn.inputStream.bufferedReader().use { it.readText() }
+                        conn.disconnect()
+                        val discovery = AuthorizationServiceDiscovery(JSONObject(body))
+                        val config = AuthorizationServiceConfiguration(discovery)
+                        cont.resume(Pair(config, null))
+                    } else {
+                        conn.disconnect()
+                        cont.resume(Pair(null, AuthorizationException.fromTemplate(
+                            AuthorizationException.GeneralErrors.NETWORK_ERROR,
+                            Exception("HTTP $responseCode from OIDC discovery endpoint")
+                        )))
+                    }
+                } catch (e: Exception) {
+                    cont.resume(Pair(null, AuthorizationException.fromTemplate(
+                        AuthorizationException.GeneralErrors.NETWORK_ERROR, e
+                    )))
+                }
+            }.start()
         }
     }
 
@@ -138,65 +191,230 @@ class AuthenticatorImplementation : Authenticator {
             "id_token_signed_response_alg" to conf.discoveryDoc!!.idTokenSigningAlgorithmValuesSupported[0],
         ))
             .setSubjectType("public")
-            .setTokenEndpointAuthenticationMethod("client_secret_basic")
             .setGrantTypeValues(listOf("authorization_code", "refresh_token"))
             .build()
 
         val res = suspendCoroutine { cont ->
             authService.performRegistrationRequest(regReq) { response, ex ->
+                if (ex != null) {
+                    Log.e(TAG, "registerToOpenId failed: ${ex.errorDescription}", ex)
+                } else if (response != null) {
+                    Log.d(TAG, "registerToOpenId success: clientId=${response.clientId}, " +
+                        "authMethod=${response.tokenEndpointAuthMethod}, " +
+                        "hasSecret=${response.clientSecret != null}")
+                }
                 cont.resume(response)
             }
         }
         updateRegistrationResponse(res)
     }
 
-    private suspend fun requestToken(): Pair<TokenResponse?, AuthorizationException?> {
-
-        val result : Pair<TokenResponse?, AuthorizationException?> = if (profile.authState.lastAuthorizationResponse != null) {
-            suspendCoroutine { cont ->
-                authService.performTokenRequest(
-                    profile.authState.lastAuthorizationResponse!!.createTokenExchangeRequest(),
-                    ClientSecretBasic(profile.authState.lastRegistrationResponse!!.clientSecret!!)
-                ) { tokenResponse, exception ->
-                    updateTokenResponse(tokenResponse, exception)
-                    cont.resume(Pair(tokenResponse, exception))
-                }
-            }
-        } else {
-            Pair(null, profile.authState.authorizationException)
+    /**
+     * Returns the appropriate [net.openid.appauth.ClientAuthentication] based on the
+     * `token_endpoint_auth_method` from the dynamic registration response.
+     *
+     * `oidc-provider` (used by JSS) generates a `client_secret` for ALL registered clients,
+     * even when `token_endpoint_auth_method` is `"none"`. Checking only for the secret's
+     * presence would incorrectly send `ClientSecretBasic`, causing `invalid_client` errors.
+     */
+    private fun getClientAuthentication(): net.openid.appauth.ClientAuthentication {
+        val regResponse = profile.authState.lastRegistrationResponse
+            ?: return NoClientAuthentication.INSTANCE
+        val authMethod = regResponse.tokenEndpointAuthMethod
+        val secret = regResponse.clientSecret
+        Log.d(TAG, "getClientAuthentication: method=$authMethod, hasSecret=${secret != null}")
+        return when (authMethod) {
+            "none", null -> NoClientAuthentication.INSTANCE
+            "client_secret_post" -> if (secret != null) ClientSecretPost(secret) else NoClientAuthentication.INSTANCE
+            else -> if (secret != null) ClientSecretBasic(secret) else NoClientAuthentication.INSTANCE
         }
-        //updateTokenResponse(result.first, result.second)
-        return result
+    }
+
+    private suspend fun requestToken(): Pair<TokenResponse?, AuthorizationException?> {
+        val authResponse = profile.authState.lastAuthorizationResponse
+            ?: return Pair(null, profile.authState.authorizationException)
+        return performManualTokenRequest(authResponse.createTokenExchangeRequest())
+    }
+
+    private suspend fun refreshToken(): Pair<TokenResponse?, AuthorizationException?> {
+        val authResponse = profile.authState.lastAuthorizationResponse
+            ?: return Pair(null, profile.authState.authorizationException)
+        return performManualTokenRequest(profile.authState.createTokenRefreshRequest())
     }
 
     /**
-     * Refreshes the token in case it has been expired.
-     * @return RefreshTokenResponse which contains accessToken, tokenId and exception
+     * Performs the token exchange manually instead of using [AuthorizationService.performTokenRequest],
+     * because AppAuth v0.11.1 hardcodes an HTTPS-only check on the `iss` claim of the `id_token`
+     * in [net.openid.appauth.IdToken.validate]. HTTP issuers (e.g. local JSS) fail with
+     * "Issuer must be an https URL". By doing the HTTP POST ourselves, we skip that validation.
      */
-    private suspend fun refreshToken(): Pair<TokenResponse?, AuthorizationException?> {
-        val result : Pair<TokenResponse?, AuthorizationException?> = if (profile.authState.lastAuthorizationResponse != null) {
-            suspendCoroutine { cont ->
-                authService.performTokenRequest(
-                    profile.authState.createTokenRefreshRequest(),
-                    ClientSecretBasic(profile.authState.lastRegistrationResponse!!.clientSecret!!)
-                ) { tokenResponse, exception ->
-                    updateTokenResponse(tokenResponse, exception)
-                    cont.resume(Pair(tokenResponse, exception))
+    private suspend fun performManualTokenRequest(
+        tokenRequest: TokenRequest
+    ): Pair<TokenResponse?, AuthorizationException?> {
+        return suspendCoroutine { cont ->
+            Thread {
+                try {
+                    val tokenUri = Uri.parse(tokenRequest.configuration.tokenEndpoint.toString())
+                    val conn = HTTP_AND_HTTPS_CONNECTION_BUILDER.openConnection(tokenUri) as HttpURLConnection
+                    conn.requestMethod = "POST"
+                    conn.doOutput = true
+                    conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+
+                    val params = mutableMapOf<String, String>()
+                    params["grant_type"] = tokenRequest.grantType
+                    params["client_id"] = tokenRequest.clientId
+                    tokenRequest.authorizationCode?.let { params["code"] = it }
+                    tokenRequest.redirectUri?.let { params["redirect_uri"] = it.toString() }
+                    tokenRequest.codeVerifier?.let { params["code_verifier"] = it }
+                    tokenRequest.refreshToken?.let { params["refresh_token"] = it }
+                    tokenRequest.scope?.let { params["scope"] = it }
+
+                    val regResponse = profile.authState.lastRegistrationResponse
+                    val authMethod = regResponse?.tokenEndpointAuthMethod
+                    when (authMethod) {
+                        "client_secret_post" ->
+                            regResponse?.clientSecret?.let { params["client_secret"] = it }
+                        "client_secret_basic" ->
+                            regResponse?.clientSecret?.let { secret ->
+                                val creds = "${tokenRequest.clientId}:$secret"
+                                conn.setRequestProperty(
+                                    "Authorization",
+                                    "Basic " + android.util.Base64.encodeToString(
+                                        creds.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP
+                                    )
+                                )
+                            }
+                        else -> { /* "none" or null: client_id in body is sufficient */ }
+                    }
+
+                    val body = params.entries.joinToString("&") {
+                        "${URLEncoder.encode(it.key, "UTF-8")}=${URLEncoder.encode(it.value, "UTF-8")}"
+                    }
+                    conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+
+                    val responseCode = conn.responseCode
+                    if (responseCode == HttpURLConnection.HTTP_OK) {
+                        val responseBody = conn.inputStream.bufferedReader().use { it.readText() }
+                        conn.disconnect()
+                        val json = JSONObject(responseBody)
+                        val tokenResponse = buildTokenResponse(tokenRequest, json)
+                        updateTokenResponse(tokenResponse, null)
+                        cont.resume(Pair(tokenResponse, null))
+                    } else {
+                        val errorBody = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+                        conn.disconnect()
+                        Log.e(TAG, "Token request HTTP $responseCode: $errorBody")
+                        val ex = try {
+                            val ej = JSONObject(errorBody)
+                            AuthorizationException.fromOAuthTemplate(
+                                AuthorizationException.TokenRequestErrors.byString(ej.optString("error")),
+                                ej.optString("error_description"),
+                                ej.optString("error_uri"),
+                                null
+                            )
+                        } catch (_: Exception) {
+                            AuthorizationException.fromTemplate(
+                                AuthorizationException.GeneralErrors.NETWORK_ERROR,
+                                Exception("HTTP $responseCode: $errorBody")
+                            )
+                        }
+                        updateTokenResponse(null, ex)
+                        cont.resume(Pair(null, ex))
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Token request exception", e)
+                    val ex = AuthorizationException.fromTemplate(
+                        AuthorizationException.GeneralErrors.NETWORK_ERROR, e
+                    )
+                    updateTokenResponse(null, ex)
+                    cont.resume(Pair(null, ex))
                 }
-            }
-        } else {
-            Pair(null, profile.authState.authorizationException)
+            }.start()
         }
-        //updateTokenResponse(result.first, result.second)
-        return Pair(result.first, result.second)
+    }
+
+    private fun buildTokenResponse(request: TokenRequest, json: JSONObject): TokenResponse {
+        val builder = TokenResponse.Builder(request)
+            .setTokenType(json.optString("token_type", null))
+            .setAccessToken(json.optString("access_token", null))
+            .setIdToken(json.optString("id_token", null))
+            .setRefreshToken(json.optString("refresh_token", null))
+            .setScope(json.optString("scope", null))
+        if (json.has("expires_in")) {
+            val expiresInSecs = json.getLong("expires_in")
+            builder.setAccessTokenExpirationTime(
+                System.currentTimeMillis() + expiresInSecs * 1000L
+            )
+        }
+        val additional = mutableMapOf<String, String>()
+        val knownKeys = setOf("token_type", "access_token", "id_token", "refresh_token", "scope", "expires_in", "expires_at")
+        for (key in json.keys()) {
+            if (key !in knownKeys) {
+                additional[key] = json.optString(key)
+            }
+        }
+        if (additional.isNotEmpty()) {
+            builder.setAdditionalParameters(additional)
+        }
+        return builder.build()
     }
 
     private suspend fun getWebIdProfile(webId: String): WebId {
+        Log.d(TAG, "getWebIdProfile: fetching $webId")
         val webIdResponse = read(URI.create(webId), WebId::class.java)
         if (webIdResponse is SolidNetworkResponse.Success) {
+            Log.d(TAG, "getWebIdProfile: success via Inrupt client")
             return webIdResponse.data
-        } else {
-            throw Exception("Could not get the webId details.")
+        }
+        val inruptError = when (webIdResponse) {
+            is SolidNetworkResponse.Error -> "HTTP ${webIdResponse.errorCode}: ${webIdResponse.errorMessage}"
+            is SolidNetworkResponse.Exception -> webIdResponse.exception.message
+            else -> "unknown"
+        }
+        Log.w(TAG, "getWebIdProfile: Inrupt client failed ($inruptError), trying manual fetch")
+        return fetchWebIdManually(webId)
+    }
+
+    /**
+     * Fetches the WebID profile document manually using [HTTP_AND_HTTPS_CONNECTION_BUILDER].
+     * Fallback for when the Inrupt [SolidSyncClient] cannot handle the URL (e.g. HTTP).
+     */
+    private suspend fun fetchWebIdManually(webIdUrl: String): WebId {
+        return suspendCoroutine { cont ->
+            Thread {
+                try {
+                    val uri = URI.create(webIdUrl)
+                    val fetchUrl = URI(uri.scheme, uri.authority, uri.path, uri.query, null).toString()
+                    val conn = HTTP_AND_HTTPS_CONNECTION_BUILDER.openConnection(
+                        Uri.parse(fetchUrl)
+                    ) as HttpURLConnection
+                    conn.requestMethod = "GET"
+                    conn.setRequestProperty("Accept", "text/turtle, application/ld+json;q=0.9")
+                    profile.authState.lastTokenResponse?.let { token ->
+                        conn.setRequestProperty("Authorization", "${token.tokenType} ${token.accessToken}")
+                    }
+
+                    val responseCode = conn.responseCode
+                    if (responseCode == HttpURLConnection.HTTP_OK) {
+                        val contentType = conn.getHeaderField("Content-Type") ?: "text/turtle"
+                        val body = conn.inputStream.bufferedReader().use { it.readText() }
+                        conn.disconnect()
+                        Log.d(TAG, "fetchWebIdManually: HTTP 200, contentType=$contentType, bodyLen=${body.length}")
+                        val dataset = RdfSerializer.deserialize(body.byteInputStream(), contentType)
+                        val rdfMediaType = RdfMediaType.of(contentType)
+                        cont.resume(WebId(URI.create(webIdUrl), rdfMediaType, dataset))
+                    } else {
+                        val errorBody = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+                        conn.disconnect()
+                        cont.resumeWithException(
+                            Exception("HTTP $responseCode fetching WebID profile: $errorBody")
+                        )
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "fetchWebIdManually failed", e)
+                    cont.resumeWithException(e)
+                }
+            }.start()
         }
     }
 
@@ -318,10 +536,31 @@ class AuthenticatorImplementation : Authenticator {
     ) {
         updateAuthorizationResponse(authResponse, authException)
         if (authException == null && authResponse != null) {
-            requestToken()
-            profile.userInfo = getUserInfoFromIdToken()
-            profile.webId = getWebIdProfile(profile.userInfo!!.webId)
+            Log.d(TAG, "submitAuthorizationResponse: starting token exchange")
+            val (tokenResponse, tokenException) = requestToken()
+            if (tokenException != null || tokenResponse == null) {
+                val msg = "Token exchange failed: ${tokenException?.errorDescription ?: tokenException?.message ?: "no token received"}"
+                Log.e(TAG, msg, tokenException)
+                throw Exception(msg)
+            }
+            Log.d(TAG, "submitAuthorizationResponse: token exchange succeeded, isAuthorized=${profile.authState.isAuthorized}")
+            val userInfo = getUserInfoFromIdToken()
+            if (userInfo == null) {
+                val msg = "Could not extract user info from ID token (isAuthorized=${profile.authState.isAuthorized}, hasIdToken=${profile.authState.idToken != null})"
+                Log.e(TAG, msg)
+                throw Exception(msg)
+            }
+            Log.d(TAG, "submitAuthorizationResponse: got userInfo, webId=${userInfo.webId}")
+            profile.userInfo = userInfo
             userRepository.writeProfile(profile)
+
+            try {
+                profile.webId = getWebIdProfile(userInfo.webId)
+                userRepository.writeProfile(profile)
+                Log.d(TAG, "submitAuthorizationResponse: login complete with WebID profile")
+            } catch (e: Exception) {
+                Log.w(TAG, "submitAuthorizationResponse: login succeeded but WebID profile fetch failed: ${e.message}", e)
+            }
         }
     }
 

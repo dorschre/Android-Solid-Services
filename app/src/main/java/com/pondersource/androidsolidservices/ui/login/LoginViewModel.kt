@@ -68,26 +68,44 @@ class LoginViewModel @Inject constructor(
         }
     }
 
+    fun loginWithCustomOidcIssuer(oidcIssuerUrl: String) {
+        viewModelScope.launch {
+            loginLoading.value = true
+            val intentRes =
+                authenticator.createAuthenticationIntentWithOidcIssuer(
+                    oidcIssuerUrl.trimEnd('/'),
+                    AUTH_APP_REDIRECT_URL,
+                )
+            loginBrowserIntentErrorMessage.value = intentRes.second
+            loginBrowserIntent.value = intentRes.first
+        }
+    }
+
     fun submitAuthorizationResponse(
         authorizationResponse: AuthorizationResponse?,
         authorizationException: AuthorizationException?
     ) {
         viewModelScope.launch {
-            authenticator.submitAuthorizationResponse(
-                authorizationResponse,
-                authorizationException
-            )
+            try {
+                authenticator.submitAuthorizationResponse(
+                    authorizationResponse,
+                    authorizationException
+                )
+            } catch (e: Exception) {
+                loginBrowserIntentErrorMessage.value =
+                    e.message ?: "Authentication failed"
+            }
             loginLoading.value = false
             loginBrowserIntent.value = null
-            if(isLoggedIn()) {
+            if (isLoggedIn()) {
                 loginBrowserIntentErrorMessage.value = null
                 loginResult.value = true
             } else {
                 loginResult.value = false
-                if (authorizationException != null) {
-                    loginBrowserIntentErrorMessage.value = authorizationException.errorDescription
-                } else {
-                    loginBrowserIntentErrorMessage.value = "A problem during login occurred!"
+                if (loginBrowserIntentErrorMessage.value == null) {
+                    loginBrowserIntentErrorMessage.value =
+                        authorizationException?.errorDescription
+                            ?: "A problem during login occurred!"
                 }
             }
         }
