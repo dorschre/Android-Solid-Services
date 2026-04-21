@@ -64,6 +64,23 @@ interface Authenticator {
     fun isUserAuthorized(): Boolean
 
     /**
+     * Checks if the user is fully authorized with a complete profile.
+     * Unlike [isUserAuthorized], this also requires the WebID profile document to have been
+     * fetched successfully. Callers that depend on [getProfile].webId (e.g. resource uploads)
+     * should gate on this instead of [isUserAuthorized].
+     */
+    fun isUserFullyAuthorized(): Boolean
+
+    /**
+     * Attempts to recover a missing WebID profile document when the auth state is authorized
+     * but [getProfile].webId is null (e.g. because the initial fetch during login failed).
+     * If [getProfile].userInfo.webId is available, re-fetches the WebID profile document and
+     * persists it.
+     * @return true if the WebID profile is now populated, false otherwise.
+     */
+    suspend fun recoverWebIdProfile(): Boolean
+
+    /**
      * @return The user's profile such as AuthState, WebId and WebIdDetails
      */
     fun getProfile(): Profile

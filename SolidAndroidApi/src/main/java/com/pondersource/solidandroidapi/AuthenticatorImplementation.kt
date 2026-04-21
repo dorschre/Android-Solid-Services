@@ -593,6 +593,36 @@ class AuthenticatorImplementation : Authenticator {
         return profile.authState.isAuthorized
     }
 
+    override fun isUserFullyAuthorized(): Boolean {
+        return profile.authState.isAuthorized
+            && !profile.userInfo?.webId.isNullOrBlank()
+            && profile.webId != null
+    }
+
+    override suspend fun recoverWebIdProfile(): Boolean {
+        if (profile.webId != null) {
+            return true
+        }
+        if (!profile.authState.isAuthorized) {
+            Log.w(TAG, "recoverWebIdProfile: not authorized, cannot recover")
+            return false
+        }
+        val userWebId = profile.userInfo?.webId
+        if (userWebId.isNullOrBlank()) {
+            Log.w(TAG, "recoverWebIdProfile: userInfo.webId is missing, cannot recover")
+            return false
+        }
+        return try {
+            profile.webId = getWebIdProfile(userWebId)
+            userRepository.writeProfile(profile)
+            Log.d(TAG, "recoverWebIdProfile: recovered WebID profile for $userWebId")
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "recoverWebIdProfile: failed to fetch WebID profile for $userWebId: ${e.message}", e)
+            false
+        }
+    }
+
     override fun getProfile() = profile
 
     override fun resetProfile() {

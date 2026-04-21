@@ -195,7 +195,7 @@ class ASSResourceService: LifecycleService() {
             val callerPackage = packageManager.getNameForUid(getCallingUid())
             val timestamp = System.currentTimeMillis()
             android.util.Log.d(TAG, "getWebId() called by package: $callerPackage at $timestamp")
-            
+
             try {
                 handleBasicExceptions(
                     "",
@@ -211,8 +211,30 @@ class ASSResourceService: LifecycleService() {
                         android.util.Log.d(TAG, "getWebId() succeeded for caller: $callerPackage")
                         callback.onResult(webId)
                     } else {
-                        android.util.Log.e(TAG, "getWebId() failed: WebID is null, caller=$callerPackage, timestamp=$timestamp")
-                        callback.onError(NULL_WEBID, "WebID is null.")
+                        val userInfoWebId = authenticator.getProfile().userInfo?.webId
+                        android.util.Log.w(TAG, "getWebId() WebID profile missing, attempting recovery. " +
+                            "userInfo.webId=$userInfoWebId, caller=$callerPackage, timestamp=$timestamp")
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            try {
+                                val recovered = authenticator.recoverWebIdProfile()
+                                val recoveredWebId = authenticator.getProfile().webId
+                                if (recovered && recoveredWebId != null) {
+                                    android.util.Log.d(TAG, "getWebId() recovered WebID profile for caller: $callerPackage")
+                                    callback.onResult(recoveredWebId)
+                                } else {
+                                    val reason = if (userInfoWebId.isNullOrBlank()) {
+                                        "WebID is missing: no webid in userInfo — re-login required."
+                                    } else {
+                                        "WebID is missing and recovery failed for $userInfoWebId — re-login required."
+                                    }
+                                    android.util.Log.e(TAG, "getWebId() failed: $reason, caller=$callerPackage, timestamp=$timestamp")
+                                    callback.onError(NULL_WEBID, reason)
+                                }
+                            } catch (e: Exception) {
+                                android.util.Log.e(TAG, "getWebId() recovery exception: ${e.message}, caller=$callerPackage, timestamp=$timestamp", e)
+                                callback.onError(NULL_WEBID, "WebID is missing and recovery threw: ${e.message}")
+                            }
+                        }
                     }
                 }
             } catch (e: Exception) {
