@@ -221,6 +221,57 @@ Common issues and solutions when using SolidAndroidClient.
    - User may need to revoke and re-grant permissions
    - Clear app data in Android Solid Services if needed
 
+### WebID Is Null After Login
+
+**Error**: `getWebId() failed: WebID is null`
+
+**Symptoms:**
+- Client apps can appear logged in and authorized because `getAccount()` returns a non-null account
+- Resource uploads fail when the client asks Android Solid Services for the WebID
+- Apps that upload multiple categories may report an aggregate error such as:
+  ```text
+  Some uploads failed: Vitals, Activity, Sleep
+  ```
+- Android Solid Services logs the underlying cause:
+  ```text
+  getWebId() failed: WebID is null
+  ```
+
+**Likely cause:**
+
+Android Solid Services can reach a partially authorized state where the stored auth state is authorized, but the persisted profile does not contain WebID details. `isUserAuthorized()` can still return true because it checks the auth state, while `ASSResourceService.getWebId()` later fails because `authenticator.getProfile().webId` is null.
+
+This can happen if the authorization flow obtains tokens but the WebID profile lookup or persistence step fails, or if persisted profile data is incomplete after app restart.
+
+**Diagnostics:**
+
+1. **Check whether the user is authorized but WebID is missing**
+   - Confirm `getAccount()` succeeds from the client app
+   - Call `resourceClient.getWebId(...)` before running resource uploads
+   - Watch Android Solid Services logs for `getWebId() failed: WebID is null`
+
+2. **Check profile persistence**
+   - Inspect the stored profile fields written by `UserRepositoryImplementation.writeProfile(...)`
+   - Verify that the persisted WebID details are present after login and after app restart
+
+3. **Check authorization completion**
+   - Confirm `AuthenticatorImplementation.submitAuthorizationResponse(...)` completes `getWebIdProfile(...)`
+   - Confirm `userRepository.writeProfile(profile)` stores a non-null `profile.webId`
+
+**Potential fixes:**
+
+1. **Service-side guard**
+   - Treat a null `profile.webId` as an incomplete login state
+   - Make account/session checks fail or require re-login when auth state is authorized but WebID details are missing
+
+2. **Profile recovery**
+   - If `profile.userInfo.webId` exists but `profile.webId` is null, re-fetch the WebID profile before returning `NULL_WEBID`
+   - Persist the recovered profile after a successful re-fetch
+
+3. **Client-side preflight**
+   - Client apps should call `getWebId()` before expensive data conversion or upload work
+   - If WebID is unavailable, show a clear re-login message instead of continuing to upload
+
 ## Resource Operation Issues
 
 ### Resource Not Found (404)
@@ -601,4 +652,3 @@ Use this checklist when debugging issues:
 - [ ] Container paths end with `/`
 - [ ] WebId contains storage URLs
 - [ ] Network connectivity is available
-
