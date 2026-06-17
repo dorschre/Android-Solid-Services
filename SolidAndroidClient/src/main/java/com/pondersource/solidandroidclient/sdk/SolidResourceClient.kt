@@ -49,6 +49,8 @@ class SolidResourceClient {
     private var iASSAuthService: IASSResourceService? = null
     private val connectionFlow: MutableStateFlow<Boolean> = MutableStateFlow(false)
     private val hasInstalledAndroidSolidServices: () -> Boolean
+    private lateinit var appContext: Context
+    private lateinit var bindIntent: Intent
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(className: ComponentName, service: IBinder) {
             Log.d(TAG, "Resource service connected: $className")
@@ -58,10 +60,9 @@ class SolidResourceClient {
         }
 
         override fun onServiceDisconnected(className: ComponentName) {
-            Log.w(TAG, "Resource service disconnected: $className")
+            Log.w(TAG, "Resource service disconnected: $className — will re-bind when service restarts")
             iASSAuthService = null
             connectionFlow.value = false
-            Log.d(TAG, "Resource service connection flow set to false")
         }
     }
 
@@ -69,18 +70,23 @@ class SolidResourceClient {
         context: Context,
         hasInstalledAndroidSolidServices: () -> Boolean
     ) {
+        this.appContext = context.applicationContext
         this.hasInstalledAndroidSolidServices = hasInstalledAndroidSolidServices
-        val intent = Intent().apply {
+        this.bindIntent = Intent().apply {
             setClassName(
                 ANDROID_SOLID_SERVICES_PACKAGE_NAME,
                 ANDROID_SOLID_SERVICES_CRUD_SERVICE
             )
         }
+        bind()
+    }
+
+    private fun bind() {
         Log.d(TAG, "Attempting to bind to resource service: package=$ANDROID_SOLID_SERVICES_PACKAGE_NAME, service=$ANDROID_SOLID_SERVICES_CRUD_SERVICE")
-        val bindResult = context.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
-        Log.d(TAG, "bindService() result: $bindResult")
-        if (!bindResult) {
-            Log.e(TAG, "Failed to bind to resource service - bindService returned false")
+        val bound = appContext.bindService(bindIntent, serviceConnection, Context.BIND_AUTO_CREATE)
+        Log.d(TAG, "bindService() result: $bound")
+        if (!bound) {
+            Log.e(TAG, "bindService() returned false — ASS resource service not found or not exported")
         }
     }
 

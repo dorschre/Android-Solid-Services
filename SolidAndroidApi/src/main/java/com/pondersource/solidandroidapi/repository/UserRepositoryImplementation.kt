@@ -59,7 +59,7 @@ class UserRepositoryImplementation: UserRepository {
             putString(PROFILE_STATE_KEY, profile.authState.jsonSerializeString())
             putString(PROFILE_USER_INFO_KEY, Gson().toJson(profile.userInfo))
             putString(PROFILE_WEB_ID_DETAILS_KEY, writeToString(profile.webId))
-            apply()
+            commit()
         }
     }
 

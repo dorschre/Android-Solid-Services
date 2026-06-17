@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.pondersource.androidsolidservices.base.BaseViewModel
 import com.pondersource.androidsolidservices.base.Constants
 import com.pondersource.androidsolidservices.utils.BatteryOptimizationHelper
+import com.pondersource.androidsolidservices.workers.TokenRefreshScheduler
 import com.pondersource.solidandroidapi.Authenticator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.launch
@@ -60,6 +61,7 @@ class SettingViewModel @Inject constructor(
     fun logout() {
         logoutLoading.value = true
         authenticator.resetProfile()
+        TokenRefreshScheduler.cancel(application)
         account?.let {
             val deleteRes = accountManager.removeAccountExplicitly(it)
         }
